@@ -2,14 +2,15 @@
 // page and song the visitor has opened, so the tools and tab playback work
 // without a connection. On a live host the shell (pages, scripts, styles,
 // icons) is served from the worker's cache, which it fills past the browser's
-// HTTP cache when it installs and refreshes as a whole after a navigation, at
-// most once per REFRESH_INTERVAL: a visitor always runs one complete version,
-// whatever cache lifetime the host gives the files, and a deploy reaches them
-// on the navigation after the next refresh. Song data and the song index are
-// fetched from the network first, the cache answering when that fails. On
-// localhost everything is network first, so an edit shows on the next reload.
+// HTTP cache when it installs and refreshes as a whole after any navigation
+// (a song's own page included), at most once per REFRESH_INTERVAL: a visitor
+// always runs one complete version, whatever cache lifetime the host gives the
+// files, and a deploy reaches them on the navigation after the next refresh.
+// Song data and the song index are fetched from the network first, the cache
+// answering when that fails. On localhost everything is network first, so an
+// edit shows on the next reload.
 
-export const CACHE = 'nagori-v4';
+export const CACHE = 'nagori-v5';
 export const REFRESH_INTERVAL = 5 * 60 * 1000;
 
 /** Files cached at install, relative to the site root (sw.js lives there): every page, every module they import (directly or through another module) and the icons the pages link. */
@@ -30,6 +31,7 @@ export const SHELL = [
   'js/song-page.js',
   'js/song-sort.js',
   'js/local-songs.js',
+  'js/bar-clock.js',
   'js/tab-renderer.js',
   'js/fingering.js',
   'js/chord-library.js',
@@ -49,6 +51,7 @@ export const SHELL = [
   'icons/icon-180.png',
   'icons/icon-192.png',
   'icons/icon-512.png',
+  'icons/icon-512-maskable.png',
   'manifest.webmanifest',
   'data/site.json',
   'data/songs.json',

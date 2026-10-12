@@ -23,14 +23,14 @@
 // song-level chord timeline, so every track (bass included) gets names.
 // Fingers: 1 index, 2 middle, 3 ring, 4 pinky, 0 open string.
 
-import { chordKey, durationValue } from './util.js';
+import { chordKey, durationValue, clamp } from './util.js';
 import { parseVoicing, inferBarre } from './chord-diagram.js';
 
 const MAX_SPAN = 3;
 const MAX_EXTRAS = 2;
 
 const noteKey = (s, f) => `${s}:${f}`;
-const clampFinger = (f) => Math.min(4, Math.max(1, f));
+const clampFinger = (f) => clamp(f, 1, 4);
 
 /**
  * Why a voicing's fingering is unusable, or null when it is fine: the finger

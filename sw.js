@@ -28,12 +28,10 @@ self.addEventListener('fetch', (event) => {
   if (!strategy) return;
   const page = strategy === 'page';
   const key = page ? pageKey(event.request.url) : event.request.url;
-  if (LIVE && KEYS.has(key)) {
-    event.respondWith(cacheFirst(event.request, key, page));
-    if (page) event.waitUntil(refreshShell().catch(() => {}));
-  } else {
-    event.respondWith(networkFirst(event.request, key, page));
-  }
+  if (LIVE && KEYS.has(key)) event.respondWith(cacheFirst(event.request, key, page));
+  else event.respondWith(networkFirst(event.request, key, page));
+  // Any navigation, a song's own page included, brings the shell up to date: those pages run the cached scripts too.
+  if (LIVE && page) event.waitUntil(refreshShell().catch(() => {}));
 });
 
 /**
@@ -65,14 +63,26 @@ async function precache() {
  * Bring the cached shell up to date after a navigation, at most once per
  * REFRESH_INTERVAL: every file is fetched again and the set is written
  * together, so a visitor moves from one complete version to the next whatever
- * lifetime the host gave the files in the browser's cache.
+ * lifetime the host gave the files in the browser's cache. The stamp is
+ * written once the fetch succeeded, so a refresh that failed (offline, a
+ * missing file) is tried again on the next navigation.
  */
+let refreshing = null;
 async function refreshShell() {
-  const cache = await caches.open(CACHE);
-  const stamp = await cache.match(STAMP);
-  if (stamp && Date.now() - Number(await stamp.text()) < REFRESH_INTERVAL) return;
-  await cache.put(STAMP, new Response(String(Date.now())));
-  for (const [key, response] of await fetchShell('no-cache')) await cache.put(key, response);
+  if (refreshing) return refreshing;
+  refreshing = (async () => {
+    const cache = await caches.open(CACHE);
+    const stamp = await cache.match(STAMP);
+    if (stamp && Date.now() - Number(await stamp.text()) < REFRESH_INTERVAL) return;
+    const files = await fetchShell('no-cache');
+    for (const [key, response] of files) await cache.put(key, response);
+    await cache.put(STAMP, new Response(String(Date.now())));
+  })();
+  try {
+    await refreshing;
+  } finally {
+    refreshing = null;
+  }
 }
 
 /** The response read in full: its body no longer holds a connection (a batch of fetches would otherwise stall once the browser's connections are all waiting on unread bodies), and it has no redirect history. */

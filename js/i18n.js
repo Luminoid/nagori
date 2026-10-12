@@ -13,9 +13,17 @@ const en = {
   'nav.tab': 'Tab',
   'nav.view': 'View',
   'nav.source': 'Source code on GitHub',
+  'nav.site': 'Site',
   'theme.toggle': 'Toggle light or dark theme',
+  'theme.toLight': 'Switch to the light theme',
+  'theme.toDark': 'Switch to the dark theme',
   'lang.toggle': 'Switch language',
+  'link.newTab': 'opens in a new tab',
+  'error.http': 'the server answered {status} for {url}',
+  'error.network': 'the file could not be fetched ({url})',
+  'audio.unsupported': 'this browser has no Web Audio, so nothing can be played',
 
+  'home.tagline': 'Guitar chords, tabs and tools',
   'home.title': 'Chords, tabs, and every finger position, in time with the video.',
   'home.intro': 'Pick a song, play the video or the tab itself, and follow bar by bar. Each part comes with the chord shapes and finger positions it uses.',
   'home.songs': 'Songs',
@@ -78,9 +86,11 @@ const en = {
   'local.check.measures': 'part {id}: measures must be a list',
   'local.check.bars': 'part {id} has {n} measures but the song says {bars} bars',
   'local.check.tuning': 'part {id}: strings and tuning do not agree',
+  'local.check.notes': 'part {id}: bar {bar} has a beat or note that is not well formed',
 
   'song.loading': 'Loading song…',
   'song.loadError': 'Could not load song "{id}": {message}',
+  'song.loadErrorTitle': 'The song could not be loaded',
   'meta.key': 'Key',
   'meta.tempo': 'Tempo',
   'meta.time': 'Time',
@@ -102,7 +112,11 @@ const en = {
   'video.loading': 'Loading video…',
   'video.none': 'No video for this song',
   'video.unavailable': 'Video unavailable: {message}',
+  'video.failed': 'the YouTube player could not be loaded',
+  'video.timeout': 'the YouTube player took too long to load',
+  'video.playerError': 'YouTube player error {code}',
   'transport.play': 'Play',
+  'transport.playHint': 'Space plays and pauses; the arrow keys step one bar',
   'transport.pause': 'Pause',
   'transport.speed': 'Playback speed',
   'transport.loopNone': 'No loop',
@@ -181,6 +195,8 @@ const en = {
   'sheet.part': 'Part {n}',
   'sheet.playFrom': 'Play from here',
   'sheet.bar': 'bar {n}',
+  'tab.letRing': 'let ring',
+  'tab.systemLabel': 'Tab, bars {from}–{to}',
   'sheet.bars': 'bars {from}–{to}',
 
   'tools.title': 'Tools',
@@ -268,9 +284,17 @@ const zh = {
   'nav.tab': '六线谱',
   'nav.view': '视图',
   'nav.source': 'GitHub 上的源码',
+  'nav.site': '站内导航',
   'theme.toggle': '切换深浅主题',
+  'theme.toLight': '切换到浅色主题',
+  'theme.toDark': '切换到深色主题',
   'lang.toggle': '切换语言',
+  'link.newTab': '在新标签页中打开',
+  'error.http': '服务器对 {url} 返回了 {status}',
+  'error.network': '无法获取文件（{url}）',
+  'audio.unsupported': '此浏览器不支持 Web Audio，无法播放',
 
+  'home.tagline': '吉他和弦、六线谱与工具',
   'home.title': '和弦、六线谱和每一个指位，与视频同步。',
   'home.intro': '选一首歌，播放视频或直接播放谱面，逐小节跟随。每个声部都附有它用到的和弦指型和指位。',
   'home.songs': '歌曲',
@@ -333,9 +357,11 @@ const zh = {
   'local.check.measures': '声部 {id}：measures 必须是列表',
   'local.check.bars': '声部 {id} 有 {n} 小节，而歌曲写着 {bars} 小节',
   'local.check.tuning': '声部 {id}：strings 与 tuning 不一致',
+  'local.check.notes': '声部 {id}：第 {bar} 小节有格式不正确的拍或音符',
 
   'song.loading': '正在加载歌曲…',
   'song.loadError': '无法加载歌曲“{id}”：{message}',
+  'song.loadErrorTitle': '无法加载歌曲',
   'meta.key': '调式',
   'meta.tempo': '速度',
   'meta.time': '拍号',
@@ -357,7 +383,11 @@ const zh = {
   'video.loading': '视频加载中…',
   'video.none': '本曲没有视频',
   'video.unavailable': '视频不可用：{message}',
+  'video.failed': 'YouTube 播放器无法加载',
+  'video.timeout': 'YouTube 播放器加载超时',
+  'video.playerError': 'YouTube 播放器错误 {code}',
   'transport.play': '播放',
+  'transport.playHint': '空格键播放和暂停，方向键前后移动一小节',
   'transport.pause': '暂停',
   'transport.speed': '播放速度',
   'transport.loopNone': '不循环',
@@ -436,6 +466,8 @@ const zh = {
   'sheet.part': '第 {n} 部分',
   'sheet.playFrom': '从这里播放',
   'sheet.bar': '第 {n} 小节',
+  'tab.letRing': '延音',
+  'tab.systemLabel': '六线谱，第 {from}–{to} 小节',
   'sheet.bars': '第 {from}–{to} 小节',
 
   'tools.title': '工具',
@@ -550,6 +582,36 @@ export function applyLang(root = document) {
   for (const el of root.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n);
   for (const el of root.querySelectorAll('[data-i18n-title]')) el.title = t(el.dataset.i18nTitle);
   for (const el of root.querySelectorAll('[data-i18n-aria]')) el.setAttribute('aria-label', t(el.dataset.i18nAria));
+}
+
+/** The theme toggle's label: the theme it switches to. */
+export function themeLabel(next) {
+  return t(next === 'light' ? 'theme.toLight' : 'theme.toDark');
+}
+
+/**
+ * A translated line for an error the page shows: by the `code` util.js and the
+ * players put on their errors (an HTTP status, a network failure, the YouTube
+ * player, missing Web Audio), else the message as thrown.
+ */
+export function errorText(err) {
+  if (!err) return '';
+  switch (err.code) {
+    case 'http':
+      return t('error.http', { status: err.status, url: err.url });
+    case 'network':
+      return t('error.network', { url: err.url });
+    case 'yt-load':
+      return t('video.failed');
+    case 'yt-timeout':
+      return t('video.timeout');
+    case 'yt-player':
+      return t('video.playerError', { code: err.data });
+    case 'audio-unsupported':
+      return t('audio.unsupported');
+    default:
+      return err.message || String(err);
+  }
 }
 
 /** Text in parentheses the way the language writes them: " (1997)" or "（1997）". */

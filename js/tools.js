@@ -1,8 +1,8 @@
 // Tools page: metronome, chord dictionary, fretboard note map, tuner. One shared AudioContext,
 // created on the first click so browsers allow it.
 
-import { h, clear, storage, setupThemeToggle, setupPrintTheme, formatChord, isEditing } from './util.js';
-import { t, applyLang, setupLanguageToggle } from './i18n.js';
+import { h, clear, storage, setupThemeToggle, setupPrintTheme, formatChord, isEditing, createAudioContext } from './util.js';
+import { t, applyLang, setupLanguageToggle, themeLabel } from './i18n.js';
 import { TUNINGS, SCALES, SHARP_NAMES, FLAT_NAMES, noteName, octaveOf, noteLabel, midiToFreq } from './theory.js';
 import { fretboardSVG } from './fretboard.js';
 import { Metronome, TapTempo } from './metronome.js';
@@ -13,12 +13,19 @@ import { QUALITIES, dictionaryEntry, voicingMidi, parseChordName } from './chord
 import { voicingSVG } from './chord-diagram.js';
 import { registerOffline } from './offline.js';
 
+const STRUM_START = 0.02; // seconds before the first string of a strummed chord sounds
+const STRUM_GAP = 0.045; // seconds between its strings
+const REFERENCE_REPEAT_MS = 2200; // the tuner's reference string is plucked again this often
+const TUNER_POLL_MS = 70; // how often the microphone is analysed
+const TUNER_HOLD_FRAMES = 8; // analyses without a pitch before the display goes idle
+const IN_TUNE_CENTS = 5; // within this of the note counts as in tune
+const TUNER_FLOOR = 0.9; // the lowest frequency searched, as a share of the lowest string's
+
 let audio = null;
 
 function getContext() {
   if (!audio) {
-    const Context = window.AudioContext || window.webkitAudioContext;
-    audio = new Context({ latencyHint: 'interactive' });
+    audio = createAudioContext();
     rememberRate(audio.sampleRate);
   }
   if (audio.state === 'suspended') {
@@ -180,8 +187,8 @@ function chordsTool(preset = {}) {
 
   /** Strum a voicing low string to high, a little apart, like a downstroke. */
   const strum = (frets) => {
-    const start = getContext().currentTime + 0.02;
-    voicingMidi(frets).forEach((midi, i) => pluck(midi, 'guitar', 0.5, start + i * 0.045));
+    const start = getContext().currentTime + STRUM_START;
+    voicingMidi(frets).forEach((midi, i) => pluck(midi, 'guitar', 0.5, start + i * STRUM_GAP));
   };
 
   function render() {
@@ -207,9 +214,9 @@ function chordsTool(preset = {}) {
         h(
           'button',
           { class: 'chord-card playable', type: 'button', 'aria-label': t('dict.play', { name: label }), title: t('dict.play', { name: label }), onclick: () => strum(voicing.frets) },
-          h('div', { class: 'name' }, label),
-          h('div', { html: voicingSVG(voicing, 6, label) }),
-          h('div', { class: 'frets' }, voicing.frets),
+          h('span', { class: 'name' }, label), // spans: a button holds phrasing content only
+          h('span', { class: 'diagram-wrap', html: voicingSVG(voicing, 6, label) }),
+          h('span', { class: 'frets' }, voicing.frets),
         ),
       );
     }
@@ -362,7 +369,7 @@ function tunerTool() {
           refSource = pluck(midi, state.tuning.kind, 0.7);
         };
         play();
-        refTimer = setInterval(play, 2200);
+        refTimer = setInterval(play, REFERENCE_REPEAT_MS);
       });
       strings.append(chip);
     });
@@ -391,7 +398,7 @@ function tunerTool() {
     const stringIndex = state.tuning.midi.indexOf(midi);
     clear(noteEl).append(noteName(midi), h('small', {}, String(octaveOf(midi))), stringIndex >= 0 ? h('small', { class: 'which' }, ` · ${t('tuner.nearest', { n: stringIndex + 1 })}`) : null);
     needle.style.left = `${50 + cents}%`;
-    const ok = Math.abs(cents) <= 5;
+    const ok = Math.abs(cents) <= IN_TUNE_CENTS;
     scaleEl.classList.toggle('ok', ok);
     const rounded = Math.round(cents);
     const verdict = ok ? t('tuner.inTune') : cents < 0 ? t('tuner.low') : t('tuner.high');
@@ -426,14 +433,14 @@ function tunerTool() {
       let hold = 0;
       state.timer = setInterval(() => {
         analyser.getFloatTimeDomainData(frame);
-        const fmin = midiToFreq(Math.min(...state.tuning.midi)) * 0.9; // a little under the lowest string: shorter lags to search, and a bass E1 (41 Hz) still found
+        const fmin = midiToFreq(Math.min(...state.tuning.midi)) * TUNER_FLOOR; // a little under the lowest string: shorter lags to search, and a bass E1 (41 Hz) still found
         const pitch = detectPitch(frame, ctx.sampleRate, { fmin });
         if (pitch) {
           showPitch(pitch.freq);
-          hold = 8;
+          hold = TUNER_HOLD_FRAMES;
         } else if (hold > 0) hold -= 1;
         else idle();
-      }, 70);
+      }, TUNER_POLL_MS);
       micBtn.textContent = t('tuner.stop');
       idle();
     } catch (err) {
@@ -471,7 +478,7 @@ async function main() {
   applyLang();
   applySite();
   document.title = pageTitle(t('tools.title'));
-  setupThemeToggle();
+  setupThemeToggle(themeLabel);
   setupPrintTheme();
   setupLanguageToggle();
   const params = new URLSearchParams(location.search);
@@ -485,12 +492,13 @@ async function main() {
   const root = document.getElementById('tools');
   const metronome = metronomeTool();
   clear(root).append(metronome.el, tunerTool().el, chordsTool(chordPreset).el, fretboardTool(preset).el);
+  if (!window.AudioContext && !window.webkitAudioContext) root.prepend(h('p', { class: 'status error' }, t('audio.unsupported'))); // the tools still render; nothing would sound
   // The tools render after the page loaded, so the browser's own jump to #metronome etc. found nothing yet.
   const target = location.hash.length > 1 ? document.getElementById(location.hash.slice(1)) : null;
   if (target) target.scrollIntoView({ block: 'start' });
   registerOffline();
   document.addEventListener('keydown', (e) => {
-    if (e.key !== ' ' || isEditing(e.target) || e.target.closest?.('button, a') || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key !== ' ' || isEditing(e.target) || e.target.closest?.('button, a, [role="button"]') || e.metaKey || e.ctrlKey || e.altKey) return; // space on a fretboard note plucks it, nothing more
     e.preventDefault();
     metronome.metro.toggle();
   });

@@ -1,0 +1,2 @@
+# Cloudflare Pages and Netlify. The pages link their icons, but some crawlers ask for /favicon.ico by name.
+/favicon.ico /icons/icon-32.png 200

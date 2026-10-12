@@ -1,10 +1,24 @@
-// YouTube playback clock: maps video time to bars using per-bar sync points.
+// YouTube player wrapper: maps video time to bars with the bar clock (per-bar sync points).
+// Failures carry a `code` (`yt-load`, `yt-timeout`, `yt-player` with `data`) for the page to translate.
+
+import { BarClock } from './bar-clock.js';
+
+export { BarClock };
 
 let apiPromise = null;
+
+/** An Error with a `code` the page can translate, and the player's error number when there is one. */
+function playerError(code, data = null) {
+  const err = new Error(code === 'yt-player' ? `YouTube player error ${data}` : code === 'yt-timeout' ? 'YouTube player timed out' : 'YouTube player failed to load');
+  err.code = code;
+  if (data !== null) err.data = data;
+  return err;
+}
 
 function loadYouTubeAPI() {
   if (window.YT && window.YT.Player) return Promise.resolve(window.YT);
   if (!apiPromise) {
+    let timer = 0;
     apiPromise = new Promise((resolve, reject) => {
       const previous = window.onYouTubeIframeAPIReady;
       window.onYouTubeIframeAPIReady = () => {
@@ -14,59 +28,16 @@ function loadYouTubeAPI() {
       const script = document.createElement('script');
       script.src = 'https://www.youtube.com/iframe_api';
       script.async = true;
-      script.onerror = () => reject(new Error('YouTube player failed to load'));
+      script.onerror = () => reject(playerError('yt-load'));
       document.head.append(script);
-      setTimeout(() => reject(new Error('YouTube player timed out')), 15000);
+      timer = setTimeout(() => reject(playerError('yt-timeout')), 15000);
     });
+    apiPromise.finally(() => clearTimeout(timer)).catch(() => {}); // settled either way: no timer left behind
     apiPromise.catch(() => {
       apiPromise = null; // a failure is not remembered: the next player tries the API again
     });
   }
   return apiPromise;
-}
-
-/** Bar <-> time mapping from a list of bar start times (seconds). */
-export class BarClock {
-  /** `end`: when the last bar ends; defaults to one more bar at the previous bar's length. */
-  constructor(barTimes, { bpm = 120, timeSignature = [4, 4], end = null } = {}) {
-    this.barTimes = barTimes;
-    const nominal = (60 / bpm) * timeSignature[0] * (4 / timeSignature[1]);
-    const n = barTimes.length;
-    this.lastDuration = n >= 2 ? barTimes[n - 1] - barTimes[n - 2] : nominal;
-    if (end !== null && n && end > barTimes[n - 1]) this.lastDuration = end - barTimes[n - 1];
-    this.end = n ? barTimes[n - 1] + this.lastDuration : 0;
-  }
-
-  get bars() {
-    return this.barTimes.length;
-  }
-
-  duration(bar) {
-    const next = this.barTimes[bar + 1];
-    return next !== undefined ? next - this.barTimes[bar] : this.lastDuration;
-  }
-
-  barToTime(bar, frac = 0) {
-    const b = Math.max(0, Math.min(this.bars - 1, bar));
-    return this.barTimes[b] + this.duration(b) * frac;
-  }
-
-  /** Returns { bar, frac, before, after }. before: time is ahead of bar 1. */
-  timeToBar(t) {
-    const times = this.barTimes;
-    if (!times.length) return { bar: 0, frac: 0, before: true, after: false };
-    if (t < times[0]) return { bar: 0, frac: 0, before: true, after: false };
-    let lo = 0;
-    let hi = times.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (times[mid] <= t) lo = mid;
-      else hi = mid - 1;
-    }
-    const dur = this.duration(lo);
-    const frac = dur > 0 ? (t - times[lo]) / dur : 0;
-    return { bar: lo, frac: Math.min(1, Math.max(0, frac)), before: false, after: frac >= 1 };
-  }
 }
 
 const YT_PLAYING = 1;
@@ -77,10 +48,11 @@ const YT_ENDED = 0;
  * frame while mounted, and 'state' { playing } on play/pause.
  */
 export class VideoSync extends EventTarget {
-  constructor({ mount, videoId, clock, offset = 0 }) {
+  constructor({ mount, videoId, clock, offset = 0, title = '' }) {
     super();
     this.mount = mount;
     this.videoId = videoId;
+    this.title = title; // the iframe's accessible name
     this.clock = clock;
     this.offset = offset;
     this.player = null;
@@ -97,7 +69,7 @@ export class VideoSync extends EventTarget {
   async init() {
     const YT = await loadYouTubeAPI();
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('YouTube player timed out')), 20000);
+      const timer = setTimeout(() => reject(playerError('yt-timeout')), 20000);
       this.player = new YT.Player(this.mount, {
         host: 'https://www.youtube-nocookie.com',
         videoId: this.videoId,
@@ -106,12 +78,14 @@ export class VideoSync extends EventTarget {
           onReady: () => {
             clearTimeout(timer);
             this.ready = true;
+            const frame = this.player.getIframe?.();
+            if (frame && this.title) frame.title = this.title;
             resolve();
           },
           onError: (e) => {
             clearTimeout(timer);
             this.dispatchEvent(new CustomEvent('error', { detail: e.data }));
-            reject(new Error(`YouTube player error ${e.data}`));
+            reject(playerError('yt-player', e.data));
           },
           onStateChange: (e) => this.onState(e.data),
           onPlaybackRateChange: (e) => {

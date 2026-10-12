@@ -22,7 +22,7 @@ import sys
 from fractions import Fraction
 from html import escape as html_escape
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 from xml.sax.saxutils import escape
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -407,19 +407,19 @@ def assemble_song(*, slug, title, artist, tracks, curation, source, timeline_onl
         for t in harmony + bass:
             t["pitchOffset"] = (t.get("capo", 0) if t["kind"] == "guitar" else 0) - common
         timeline = detect_chord_timeline(harmony + bass, bars, vocabulary=sorted(vocabulary) or None)
-        print(f"  chords detected from notes: {len(timeline)} changes" + (f" (vocabulary of {len(vocabulary)})" if vocabulary else ""))
+        print(f"  chords detected from notes: {len(timeline)} changes" + (f" (vocabulary of {len(vocabulary)})" if vocabulary else ""), file=sys.stderr)
     timeline = alias_timeline(timeline, curation.get("timelineAliases") or {})
     if sheet is None and timeline:
         if vocal is not None and vocal.get("lyrics", "").strip():
             sheet = {"source": "generated", "generated": True, "sections": lyric_sheet(vocal, timeline, sections, bars)}
-            print("  chord sheet: generated from the vocal track's lyrics and the chord timeline")
+            print("  chord sheet: generated from the vocal track's lyrics and the chord timeline", file=sys.stderr)
         else:
             sheet = {"source": "generated", "generated": True, "sections": progression_sheet(timeline, sections, bars)}
-            print("  chord sheet: generated progression (no lyrics in the transcription)")
+            print("  chord sheet: generated progression (no lyrics in the transcription)", file=sys.stderr)
     lyrics = []
     if vocal is not None and vocal.get("lyrics", "").strip():
         lyrics, unplaced = lyric_placements(vocal)
-        print(f"  lyrics: {len(lyrics)} syllables under the tab" + (f" ({unplaced} past the last sung beat left out)" if unplaced else ""))
+        print(f"  lyrics: {len(lyrics)} syllables under the tab" + (f" ({unplaced} past the last sung beat left out)" if unplaced else ""), file=sys.stderr)
 
     if default_track is None or not any(t["id"] == default_track for t in tracks):
         default_track = tracks[0]["id"]
@@ -451,14 +451,19 @@ def assemble_song(*, slug, title, artist, tracks, curation, source, timeline_onl
 
 
 def write_song(out_dir, song, tracks, curation):
-    """Write song.json and the track files, then refresh the home page index."""
+    """Write song.json and the track files (track files of parts the song no longer has are removed), then refresh the home page index."""
     out_dir = Path(out_dir)
-    (out_dir / "tracks").mkdir(parents=True, exist_ok=True)
+    tracks_dir = out_dir / "tracks"
+    tracks_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "song.json").write_text(json.dumps(song, indent=1, ensure_ascii=False) + "\n")
     for t in tracks:
-        (out_dir / "tracks" / f"{t['id']}.json").write_text(
+        (tracks_dir / f"{t['id']}.json").write_text(
             json.dumps({"id": t["id"], "strings": t["strings"], "tuning": t["tuning"], "measures": t["measures"]},
                        separators=(",", ":"), ensure_ascii=False) + "\n")
+    ids = {t["id"] for t in tracks}
+    for stale in tracks_dir.glob("*.json"):
+        if stale.stem not in ids:
+            stale.unlink()
     update_index(out_dir, song, curation)
 
 
@@ -553,28 +558,85 @@ def load_site(root):
     return json.loads(path.read_text()) if path.exists() else {}
 
 
+def not_found_html(template_text, url):
+    """404.html with `<base href="<path>/">` after its charset line when the site has a url, and without one when it has none.
+
+    Hosts serve the page for nested paths such as /songs/missing, where its relative links (`./`, `tools.html`,
+    `css/styles.css`, `js/...`) would resolve under the request's folder and 404 in turn; the base pins them to
+    the site's root (`/`, or `/tabs/` under a sub-path). Idempotent: an existing base line is replaced, and the
+    inline <style> block is left byte for byte (its hash is pinned in _headers)."""
+    out = re.sub(r'^[ \t]*<base href="[^"]*">\n', "", template_text, flags=re.MULTILINE)
+    url = str(url or "").strip()
+    if url:
+        prefix = urlparse(url).path.rstrip("/")
+        charset = '<meta charset="utf-8">\n'
+        assert out.count(charset) == 1, "404.html: expected one <meta charset>"
+        out = out.replace(charset, charset + f'  <base href="{html_escape(prefix)}/">\n')
+    return out
+
+
 def write_site_files(root, rows, pages=True):
-    """Write sitemap.xml and robots.txt next to index.html once data/site.json names the site's url. Returns that url."""
+    """Write sitemap.xml and robots.txt next to index.html once data/site.json names the site's url, and keep the
+    <base href> in 404.html in step with that url (see not_found_html). Returns the url, None when there is none."""
     root = Path(root)
     site = load_site(root)
     url = str(site.get("url") or "").strip()
+    top = root.parent.parent
+    not_found = top / "404.html"
+    if not_found.exists():
+        text = not_found.read_text()
+        fixed = not_found_html(text, url)
+        if fixed != text:
+            not_found.write_text(fixed)
     if not url:
         return None
-    top = root.parent.parent
     (top / "sitemap.xml").write_text(sitemap_xml(url, [row["id"] for row in rows], pages, clean=bool(site.get("cleanUrls"))))
     (top / "robots.txt").write_text(robots_txt(url))
     return url
 
 
+def song_head_html(song):
+    """The song's head as static HTML: title, artist (with album and year), and the key, tempo, time, tuning and
+    bars chips, so the page carries its essentials before any script runs. Mirrors renderHead in js/song-page.js,
+    which draws the same markup over it once the song has loaded, so hydration moves nothing."""
+    esc = html_escape
+    subtitle = song["artist"]
+    if song.get("album"):
+        subtitle += f" · {song['album']}" + (f" ({song['year']})" if song.get("year") else "")
+    signatures = song.get("timeSignatures") or [song.get("timeSignature")]
+    tracks = song.get("tracks") or []
+    # The capo chip's value is a translatable word unless it names a fret: (text, i18n key or None).
+    capo = (f"fret {song['capo']}", None) if song.get("capo") else ("per part", "capo.perPart") if any(t.get("capo") for t in tracks) else ("none", "capo.none")
+    chips = [
+        ("meta.key", "Key", song.get("key"), None),
+        ("meta.tempo", "Tempo", f"{song['bpm']} BPM" if song.get("bpm") else None, None),
+        ("meta.time", "Time", " · ".join(f"{sig[0]}/{sig[1]}" for sig in signatures if sig) or None, None),
+        ("meta.tuning", "Tuning", song.get("tuning"), None),
+        ("meta.capo", "Capo", capo[0], capo[1]),
+        ("meta.bars", "Bars", song.get("bars"), None),
+    ]
+    parts = []
+    for key, label, value, value_key in chips:
+        if value in (None, ""):
+            continue
+        value_attr = f' data-i18n="{value_key}"' if value_key else ""
+        parts.append(f'<span class="meta-chip"><span data-i18n="{key}">{label}</span> <b{value_attr}>{esc(str(value))}</b></span>')
+    meta = "".join(parts)
+    return f'<div class="song-head"><div class="song-title"><h1>{esc(song["title"])}</h1><div class="artist">{esc(subtitle)}</div><div class="meta">{meta}</div></div></div>'
+
+
 def song_page_html(template, song, site):
-    """One static page for a song, made from song.html: its own title, description, Open Graph data
-    and structured data, served from songs/<id>.html (addressed without the .html when site.json says
-    the host serves it that way, `cleanUrls`). `<base href="../">` keeps the shared page's relative
+    """One static page for a song, made from song.html: its own title, description, Open Graph data, structured
+    data and a static head (song_head_html), served from songs/<id>.html (addressed without the .html when
+    site.json says the host serves it that way, `cleanUrls`). `<base href="../">` keeps the shared page's relative
     paths working from that folder; `data-song` tells song-page.js which song to open."""
     esc = html_escape
     name = site.get("name") or "Nagori"
-    title = f"{song['title']} · {song['artist']} · {name}"
-    description = f"Chords, tab, video sync and finger positions for {song['title']} by {song['artist']}."
+    artist = song["artist"]
+    short_artist = re.sub(r"\s*\([^)]*\)\s*$", "", artist)  # "(attributed to ...)" stays out of the titles and the structured data
+    title = f"{song['title']} · {short_artist} · {name}"
+    features = "Chords, tab, video sync and finger positions" if song.get("video") else "Chords, tab and finger positions"
+    description = f"{features} for {song['title']} by {artist}."
     url = str(site.get("url") or "").rstrip("/")
     page_path = f"songs/{song['id']}" + ("" if site.get("cleanUrls") else ".html")  # the page's address on its host
     page_url = f"{url}/{page_path}" if url else None
@@ -586,12 +648,18 @@ def song_page_html(template, song, site):
         out = out.replace(old, new)
 
     once('<meta charset="utf-8">\n', '<meta charset="utf-8">\n  <base href="../">\n')
-    # Chrome's preload scanner resolves modulepreload links against the page's own folder, <base> or not.
-    out = out.replace('<link rel="modulepreload" href="js/', '<link rel="modulepreload" href="../js/')
+    once('  <meta name="robots" content="noindex">\n', "")  # the generic song.html viewer stays out of search; these pages are what gets indexed
+    # Chrome's preload scanner resolves modulepreload links against the page's own folder, <base> or not, so the
+    # hrefs must work both ways: root-absolute under the site's path once site.json names the url (/js/... at a
+    # root deployment, /tabs/js/... under a sub-path), ../js/... for a site without a url.
+    js_prefix = f"{urlparse(url).path.rstrip('/')}/js/" if url else "../js/"
+    out = out.replace('<link rel="modulepreload" href="js/', f'<link rel="modulepreload" href="{js_prefix}')
     once(re.search(r"<title>[^<]*</title>", out).group(0), f"<title>{esc(title)}</title>")
     once(re.search(r'<meta name="description" content="[^"]*">', out).group(0), f'<meta name="description" content="{esc(description)}">')
     once(re.search(r'<meta property="og:title" content="[^"]*">', out).group(0), f'<meta property="og:title" content="{esc(title)}">')
     once(re.search(r'<meta property="og:description" content="[^"]*">', out).group(0), f'<meta property="og:description" content="{esc(description)}">')
+    once(re.search(r'<meta name="twitter:title" content="[^"]*">', out).group(0), f'<meta name="twitter:title" content="{esc(title)}">')
+    once(re.search(r'<meta name="twitter:description" content="[^"]*">', out).group(0), f'<meta name="twitter:description" content="{esc(description)}">')
     extra = []
     if page_url:
         extra += [
@@ -599,13 +667,13 @@ def song_page_html(template, song, site):
             f'<meta property="og:url" content="{esc(page_url)}">',
             f'<meta property="og:image" content="{esc(url)}/icons/og.png">',
             f'<meta name="twitter:image" content="{esc(url)}/icons/og.png">',
-            f'<link rel="alternate" hreflang="en" href="{esc(page_url)}?lang=en">',
-            f'<link rel="alternate" hreflang="zh-Hans" href="{esc(page_url)}?lang=zh">',
-            f'<link rel="alternate" hreflang="x-default" href="{esc(page_url)}">',
+            '<meta property="og:image:width" content="1200">',
+            '<meta property="og:image:height" content="630">',
+            f'<meta property="og:image:alt" content="{esc(name)}: guitar chords, tabs and practice tools">',
         ]
     data = {"@context": "https://schema.org", "@type": "MusicComposition", "name": song["title"]}
-    if song["artist"].strip().lower() not in ("traditional", "anonymous"):  # a named composer; "(attributed to ...)" stays out of the name
-        data["composer"] = {"@type": "Person", "name": re.sub(r"\s*\([^)]*\)\s*$", "", song["artist"])}
+    if artist.strip().lower() not in ("traditional", "anonymous"):  # a named composer
+        data["composer"] = {"@type": "Person", "name": short_artist}
     if song.get("album"):
         data["inAlbum"] = {"@type": "MusicAlbum", "name": song["album"]}
     if song.get("year"):
@@ -616,6 +684,8 @@ def song_page_html(template, song, site):
     once('  <meta property="og:type" content="website">\n', '  <meta property="og:type" content="music.song">\n')
     once('  <meta name="twitter:card" content="summary_large_image">\n', '  <meta name="twitter:card" content="summary_large_image">\n' + "".join(f"  {line}\n" for line in extra))
     once('<main class="song-page" id="app">', f'<main class="song-page" id="app" data-song="{esc(song["id"])}">')
+    loading = '    <p class="status" data-i18n="song.loading">Loading song…</p>\n'
+    once(loading, f"    {song_head_html(song)}\n{loading}")
     if out.count('href="#app"') == 1:  # the skip link: a fragment alone would resolve against <base>
         out = out.replace('href="#app"', f'href="{esc(page_path)}#app"')
     return out

@@ -33,6 +33,13 @@ test('every script the pages load, every module those import, and every icon the
   }
   assert.ok(modules.size > 20, `walked ${modules.size} modules`);
   for (const path of modules) assert.ok(SHELL.includes(path), `${path} is imported by a page's scripts but not in the shell`);
+  // Modules a page imports on demand (import('./x.js')) are on the list too, so the chords view and the browser's store work offline.
+  for (const path of modules) {
+    const text = await readFile(new URL(path, root), 'utf8');
+    for (const [, dep] of text.matchAll(/import\(['"]\.\/([^'"]+)['"]\)/g)) assert.ok(SHELL.includes(`js/${dep}`), `${path} lazily imports ${dep}, which is not in the shell`);
+  }
+  const manifest = JSON.parse(await readFile(new URL('manifest.webmanifest', root), 'utf8'));
+  for (const icon of manifest.icons) assert.ok(SHELL.includes(icon.src), `the manifest's ${icon.src} is not in the shell`);
 });
 
 test('the worker handles same-origin GETs and nothing else', () => {

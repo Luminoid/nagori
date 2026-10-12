@@ -6,7 +6,8 @@
 Run it after writing a song by hand or removing one; the importers run it
 themselves. Existing rows keep their order, new songs are appended. It also
 writes songs/<id>.html for every song (from song.html) and, when data/site.json
-names the site's url, sitemap.xml and robots.txt. Songs under private/songs/
+names the site's url, sitemap.xml, robots.txt and the <base href> line in
+404.html. Songs under private/songs/
 (a folder git ignores) get their own private/songs.json and nothing else.
 """
 

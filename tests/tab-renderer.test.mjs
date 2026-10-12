@@ -66,6 +66,29 @@ test('renderSystem emits fret numbers, finger digits, chord names, markers and a
   assert.match(svg, /class="barline final"/);
 });
 
+test('a system is a labelled group whose drawing is hidden from assistive tech, with translated labels and escaped data', () => {
+  const track = {
+    strings: 6,
+    measures: [
+      measure([e([{ s: 5, f: '<b>' }], { ring: true, bs: true, ts: true }), e([{ s: 2, f: 8, bend: '"x' }], { ring: true, be: true, te: true, tuplet: '<i>' })], { sig: ['<', 4] }),
+    ],
+  };
+  const [system] = layoutTrack(track, 600);
+  const svg = renderSystem(system, track, { lastBar: 0, ringLabel: '延音', barLabel: (n) => `第 ${n} 小节`, label: '六线谱，第 1–1 小节' });
+  assert.match(svg, /<svg class="tab-svg"[^>]*role="group" aria-label="六线谱，第 1–1 小节"/);
+  assert.match(svg, /^<svg[^>]*><g aria-hidden="true">/);
+  assert.match(svg, /<\/g><rect class="measure-hit"[^>]*aria-label="第 1 小节"/, 'the hit rects follow the hidden drawing');
+  assert.match(svg, /class="ring-label"[^>]*>延音</);
+  assert.match(svg, /class="fret"[^>]*>&lt;b&gt;</);
+  assert.match(svg, /class="time-sig"[^>]*>&lt;</);
+  assert.match(svg, /class="tuplet"[^>]*>&lt;i&gt;</);
+  assert.match(svg, /class="tech"[^>]*>&quot;x</);
+  assert.ok(!/<b>|<i>/.test(svg), 'nothing from the data reaches the markup unescaped');
+  const plain = renderSystem(system, track, { lastBar: 0 });
+  assert.match(plain, /aria-label="Bars 1–1"/);
+  assert.match(plain, /aria-label="Bar 1"/);
+});
+
 test('lyrics add a row under the staff, widen a bar whose syllables would collide, and carry a word with a hyphen', () => {
   const bars = [measure([q([{ s: 5, f: 0 }]), q([{ s: 5, f: 2 }]), q([{ s: 5, f: 3 }]), q([{ s: 5, f: 5 }])]), measure([q([]), q([]), q([]), q([])])];
   const track = { strings: 6, measures: bars };

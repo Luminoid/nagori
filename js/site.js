@@ -4,7 +4,7 @@
 // text, so a fork only fills in what it wants to change.
 
 import { h, loadJSON, storage } from './util.js';
-import { lang, setLanguage, t } from './i18n.js';
+import { lang, setLanguage, t, parens } from './i18n.js';
 
 const DEFAULTS = { name: 'Nagori', defaultLang: 'auto' };
 // GitHub's mark (the octicon), for the header link to the site's repository.
@@ -26,6 +26,15 @@ export async function loadSite() {
 
 function siteName() {
   return site.name || DEFAULTS.name;
+}
+
+/** The origin of the published site (`url` in site.json), or '' when none is set: a page can tell whether it runs on that host. */
+export function siteOrigin() {
+  try {
+    return site.url ? new URL(site.url).origin : '';
+  } catch {
+    return '';
+  }
 }
 
 /**
@@ -100,13 +109,13 @@ export function applySite(root = document) {
       continue;
     }
     if (!link) {
-      link = h('a', { class: 'icon-btn text repo-link', target: '_blank', rel: 'noopener', 'data-i18n-aria': 'nav.source', 'data-i18n-title': 'nav.source' });
+      link = h('a', { class: 'icon-btn text repo-link', target: '_blank', rel: 'noopener' });
       link.innerHTML = GITHUB_MARK;
       link.append('GitHub');
       actions.prepend(link);
     }
     link.href = repo;
     link.title = t('nav.source');
-    link.setAttribute('aria-label', t('nav.source'));
+    link.setAttribute('aria-label', `${t('nav.source')}${parens(t('link.newTab'))}`);
   }
 }

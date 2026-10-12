@@ -94,10 +94,7 @@ export function renderChordSheet(container, song, { onChordSeek, stringLabels } 
             else cell.append(h('span', { class: 'c', dataset: { chord: chordKey(chord) } }, formatChord(chord)));
             previous = chord;
           }
-          if (onChordSeek) {
-            cell.style.cursor = 'pointer';
-            cell.addEventListener('click', () => onChordSeek(null, bar.bar));
-          }
+          if (onChordSeek) cell.addEventListener('click', () => onChordSeek(null, bar.bar));
           row.append(cell);
         }
         el.append(row);

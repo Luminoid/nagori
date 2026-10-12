@@ -79,7 +79,7 @@ export function diagramSVG(shape, options = {}) {
   for (let s = 0; s < strings; s++) {
     parts.push(`<line class="grid-line" x1="${xFor(s)}" y1="${GEO.padT}" x2="${xFor(s)}" y2="${GEO.padT + rows * GEO.fretGap}"/>`);
   }
-  if (base > 1) parts.push(`<text class="fret-label" x="${GEO.padL - 9}" y="${yFor(base) + 3}" text-anchor="end">${base}fr</text>`);
+  if (base > 1) parts.push(`<text class="fret-label" x="${GEO.padL - 9}" y="${yFor(base) + 3}" text-anchor="end">${Number(base)}fr</text>`);
   for (const s of shape.opens || []) parts.push(`<text class="open" x="${xFor(s)}" y="${GEO.padT - 6}">○</text>`);
   for (const s of shape.mutes || []) parts.push(`<text class="mute" x="${xFor(s)}" y="${GEO.padT - 6}">×</text>`);
   if (shape.barre) {
@@ -95,7 +95,7 @@ export function diagramSVG(shape, options = {}) {
     const y = yFor(n.f);
     const cls = n.played === false ? 'dot repeat' : 'dot';
     parts.push(`<circle class="${cls}" cx="${x}" cy="${y}" r="${GEO.dotR}"${n.played === false ? ' opacity="0.45"' : ''}/>`);
-    if (n.finger) parts.push(`<text class="dot-label" x="${x}" y="${y + 3}">${n.finger}</text>`);
+    if (n.finger) parts.push(`<text class="dot-label" x="${x}" y="${y + 3}">${escapeXml(n.finger)}</text>`);
   }
   if (options.stringLabels) {
     options.stringLabels.forEach((label, s) => {

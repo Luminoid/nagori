@@ -17,6 +17,10 @@ from pathlib import Path
 SOUNDS = ("acoustic", "electric", "overdrive", "nylon", "muted")
 NOTE_VALUES = (1, 2, 4, 8, 16, 32, 64)
 SLIDES = ("up", "down", "legato", "shift", "above", "below")  # up/down slide out, above/below slide in
+STROKES = ("down", "up")
+BEAT_FLAGS = ("ts", "te", "rest", "ring", "bs", "be")
+NOTE_FLAGS = ("tie", "dead", "ghost", "hp")
+DURATION_RE = re.compile(r"^\d+:\d{2}(:\d{2})?$")
 ID_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 OVERRIDE_KEY_RE = re.compile(r"^(?:[a-z0-9-]+\|)?\d+:\d+(?:,\d+:\d+)*$")
 
@@ -123,6 +127,17 @@ def check_track_file(path, meta, bars, signature, problems):
             total += Fraction(d[0], d[1])
             if beat.get("t") not in NOTE_VALUES:
                 problems.append(f"{at}: t must be one of {NOTE_VALUES}")
+            if "dots" in beat and not (isinstance(beat["dots"], int) and not isinstance(beat["dots"], bool) and beat["dots"] >= 0):
+                problems.append(f"{at}: dots must be a whole number")
+            if "tuplet" in beat and not (isinstance(beat["tuplet"], int) and not isinstance(beat["tuplet"], bool) and beat["tuplet"] >= 2):
+                problems.append(f"{at}: tuplet must be a whole number of 2 or more")
+            for flag in BEAT_FLAGS:
+                if flag in beat and not isinstance(beat[flag], bool):
+                    problems.append(f"{at}: {flag} must be true or false")
+            if "chord" in beat and not (isinstance(beat["chord"], str) and beat["chord"]):
+                problems.append(f"{at}: chord must be a chord name")
+            if "stroke" in beat and beat["stroke"] not in STROKES:
+                problems.append(f"{at}: stroke must be one of {STROKES}")
             if not isinstance(beat.get("notes"), list):
                 problems.append(f"{at}: notes must be a list")
                 continue
@@ -142,6 +157,9 @@ def check_track_file(path, meta, bars, signature, problems):
                     problems.append(f"{at} note {n_index + 1}: slide must be one of {SLIDES}")
                 if "bend" in note and not isinstance(note["bend"], (int, float)):
                     problems.append(f"{at} note {n_index + 1}: bend must be a number")
+                for flag in NOTE_FLAGS:
+                    if flag in note and not isinstance(note[flag], bool):
+                        problems.append(f"{at} note {n_index + 1}: {flag} must be true or false")
         # A whole rest stands for the whole bar whatever the signature; transcriptions also round tuplets a little.
         whole_rest = len(measure["beats"]) == 1 and measure["beats"][0].get("rest") and total == 1
         if sig and not whole_rest and total > Fraction(sig[0], sig[1]) + Fraction(1, 8):
@@ -176,6 +194,13 @@ def validate_song(folder):
     sig = song.get("timeSignature")
     if not (isinstance(sig, list) and len(sig) == 2 and all(isinstance(x, int) and x > 0 for x in sig)):
         problems.append(f"{where}: timeSignature must be [beats, unit]")
+    sigs = song.get("timeSignatures")
+    if sigs is not None and not (isinstance(sigs, list) and all(isinstance(s, list) and len(s) == 2 and all(isinstance(x, int) and x > 0 for x in s) for s in sigs)):
+        problems.append(f"{where}: timeSignatures must be a list of [beats, unit]")
+    if song.get("tuning") is not None and not isinstance(song["tuning"], str):
+        problems.append(f"{where}: tuning must be a text label")
+    if song.get("duration") is not None and not (isinstance(song["duration"], str) and DURATION_RE.match(song["duration"])):
+        problems.append(f"{where}: duration must be m:ss")
     if song.get("bpm") is not None and not isinstance(song["bpm"], (int, float)):
         problems.append(f"{where}: bpm must be a number")
     for i, entry in enumerate(song.get("tempo") or []):
@@ -198,6 +223,9 @@ def validate_song(folder):
         ids.add(tid)
         if not meta.get("name"):
             problems.append(f"{at}: name is required")
+        for key in ("role", "instrument"):
+            if meta.get(key) is not None and not isinstance(meta[key], str):
+                problems.append(f"{at}: {key} must be text")
         if meta.get("kind") not in ("guitar", "bass"):
             problems.append(f"{at}: kind must be guitar or bass")
         strings = meta.get("strings")
@@ -229,6 +257,10 @@ def validate_song(folder):
             lengths = check_track_file(folder / file, meta, bars, sig if isinstance(sig, list) else None, problems)
             if lengths:
                 bar_lengths[meta.get("id")] = lengths
+    referenced = {(folder / meta["file"]).resolve() for meta in tracks if isinstance(meta.get("file"), str)}
+    for stray in sorted((folder / "tracks").glob("*.json")) if (folder / "tracks").is_dir() else []:
+        if stray.resolve() not in referenced:
+            problems.append(f"{where}: tracks/{stray.name} is not referenced by song.json")
     # A bar every part writes short is a pickup and plays at its written length; a bar short in one
     # part only would be stretched against the others, so it must be padded with a rest instead.
     tolerance = Fraction(1, 8)

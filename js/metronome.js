@@ -2,6 +2,7 @@
 // fraction of a second ahead, and 'tick' events fire when each click sounds.
 
 import { clickBuffer } from './tab-audio.js';
+import { createAudioContext, clamp } from './util.js';
 
 const LOOKAHEAD = 0.15;
 const HIDDEN_LOOKAHEAD = 1.5; // a hidden tab's timers run once a second at best; the clicks are placed further ahead there
@@ -10,13 +11,8 @@ const START_DELAY = 0.08;
 const LEVELS = { accent: 1, beat: 0.7, sub: 0.35 };
 const FREQS = { accent: 1200, beat: 900, sub: 650 };
 
-function defaultContext() {
-  const Context = window.AudioContext || window.webkitAudioContext;
-  return new Context({ latencyHint: 'interactive' });
-}
-
 export class Metronome extends EventTarget {
-  constructor({ createContext = defaultContext } = {}) {
+  constructor({ createContext = createAudioContext } = {}) {
     super();
     this.createContext = createContext;
     this.ctx = null;
@@ -149,7 +145,7 @@ export class Metronome extends EventTarget {
 
   setBpm(bpm) {
     if (!Number.isFinite(bpm)) return; // an empty or half-typed field keeps the tempo
-    this.bpm = Math.min(300, Math.max(20, Math.round(bpm)));
+    this.bpm = clamp(Math.round(bpm), 20, 300);
   }
 
   setBeats(beats) {

@@ -13,19 +13,23 @@
   <meta property="og:title" content="Tools · Nagori">
   <meta property="og:description" content="Metronome, the note at every fret, and a tuner, in the browser.">
   <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Tools · Nagori">
+  <meta name="twitter:description" content="Metronome, the note at every fret, and a tuner, in the browser.">
   <link rel="canonical" href="https://guitar.luminoid.dev/tools">
   <meta property="og:url" content="https://guitar.luminoid.dev/tools">
   <meta property="og:image" content="https://guitar.luminoid.dev/icons/og.png">
   <meta name="twitter:image" content="https://guitar.luminoid.dev/icons/og.png">
-  <link rel="alternate" hreflang="en" href="https://guitar.luminoid.dev/tools?lang=en">
-  <link rel="alternate" hreflang="zh-Hans" href="https://guitar.luminoid.dev/tools?lang=zh">
-  <link rel="alternate" hreflang="x-default" href="https://guitar.luminoid.dev/tools">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Nagori: guitar chords, tabs and practice tools">
   <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="icons/icon-32.png" type="image/png" sizes="32x32">
   <link rel="icon" href="icons/icon-16.png" type="image/png" sizes="16x16">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="css/styles.css">
+  <link rel="modulepreload" href="js/tab-audio.js">
+  <link rel="modulepreload" href="js/dsp.js">
   <script src="js/theme.js"></script>
 </head>
 <body>
@@ -36,7 +40,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="2" fill="currentColor" stroke="none"/><circle cx="7" cy="18" r="2" fill="currentColor" stroke="none"/></svg>
         Nagori
       </a>
-      <nav class="site-nav" aria-label="Site">
+      <nav class="site-nav" aria-label="Site" data-i18n-aria="nav.site">
         <a href="./" data-i18n="nav.songs">Songs</a>
         <a href="tools.html" aria-current="page" data-i18n="nav.tools">Tools</a>
       </nav>

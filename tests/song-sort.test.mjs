@@ -38,6 +38,16 @@ test('the other modes: title without articles, newest by date then position, key
   assert.deepEqual(SORTS, ['artist', 'title', 'newest', 'key', 'tempo', 'length']);
 });
 
+test('the collator follows the interface language: Chinese titles sort by pinyin on the Chinese interface', () => {
+  const cjk = [
+    { id: 'shanghai', title: '上海', artist: 'X' },
+    { id: 'beijing', title: '北京', artist: 'X' },
+  ];
+  assert.deepEqual(ids(sortSongs(cjk, 'title', 'zh')), ['beijing', 'shanghai'], 'běi before shàng');
+  assert.deepEqual(ids(sortSongs(cjk, 'title', 'en')), ['shanghai', 'beijing'], 'code point order for a Latin collator');
+  assert.deepEqual(ids(sortSongs(rows, 'artist', 'zh')), ids(sortSongs(rows, 'artist', 'en')), 'Latin rows sort the same either way');
+});
+
 test('groups form over runs of the same artist or key, and never for a single run or the flat modes', () => {
   const label = (song, mode) => (mode === 'key' ? song.key || 'none' : song.artist);
   const byArtist = groupSongs(sortSongs(rows, 'artist'), 'artist', label);

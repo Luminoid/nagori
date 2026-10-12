@@ -4,7 +4,9 @@
   Referrer-Policy: strict-origin-when-cross-origin
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   Cross-Origin-Opener-Policy: same-origin-allow-popups
-  Permissions-Policy: camera=(), microphone=(self), geolocation=()
+  Cross-Origin-Resource-Policy: same-origin
+  X-Permitted-Cross-Domain-Policies: none
+  Permissions-Policy: camera=(), microphone=(self), geolocation=(), payment=(), usb=()
   Content-Security-Policy: default-src 'self'; script-src 'self' https://www.youtube.com https://s.ytimg.com https://static.cloudflareinsights.com; style-src 'self' 'sha256-D5L+kG4hSf9q+T5Czh8kIYaT86MpBoLp+oc0bIof7Jc='; img-src 'self' data:; font-src 'self'; frame-src https://www.youtube.com https://www.youtube-nocookie.com; connect-src 'self' https://cloudflareinsights.com; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'
 
 /sw.js
@@ -24,3 +26,25 @@
 
 /icons/*
   Cache-Control: public, max-age=86400
+
+# The repository's tooling and docs deploy with the site (there is no build step); nothing secret, but not pages to index.
+/scripts/*
+  X-Robots-Tag: noindex
+
+/tests/*
+  X-Robots-Tag: noindex
+
+/docs/*
+  X-Robots-Tag: noindex
+
+/examples/*
+  X-Robots-Tag: noindex
+
+/.github/*
+  X-Robots-Tag: noindex
+
+/Makefile
+  X-Robots-Tag: noindex
+
+/README.md
+  X-Robots-Tag: noindex

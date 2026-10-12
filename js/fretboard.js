@@ -4,7 +4,7 @@
 import { noteName, noteLabel, fretboardNotes, pitchClass, inScale } from './theory.js';
 import { escapeXml } from './util.js';
 
-const GEO = { padL: 48, padR: 14, top: 24, gap: 30, bottom: 40, boardW: 860, r: 11 };
+const GEO = { padL: 48, padR: 14, top: 24, gap: 30, bottom: 40, boardW: 860, r: 11, hit: 14.5 }; // hit: the invisible target around a note, about 24px at the chart's smallest width
 const INLAYS = [3, 5, 7, 9, 12, 15, 17, 19, 21];
 
 /** x offsets of the nut (0) and each fret wire, spaced like a real neck and scaled to `width`. */
@@ -21,7 +21,8 @@ export function fretboardSVG({ tuning, frets = 15, flats = false, root = null, s
   const yFor = (s) => GEO.top + s * GEO.gap;
   const yTop = yFor(0) - GEO.gap / 2;
   const yBottom = yFor(strings - 1) + GEO.gap / 2;
-  const out = [`<svg class="fretboard-svg" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg" role="img"${label ? ` aria-label="${escapeXml(label)}"` : ""}>`];
+  // A group, not an image: every note is a button of its own.
+  const out = [`<svg class="fretboard-svg" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg" role="group"${label ? ` aria-label="${escapeXml(label)}"` : ''}>`];
   out.push(`<rect class="fb-board" x="${xs[0]}" y="${yTop}" width="${xs[frets] - xs[0]}" height="${yBottom - yTop}" rx="3"/>`);
   for (const fret of INLAYS) {
     if (fret > frets) continue;
@@ -50,7 +51,7 @@ export function fretboardSVG({ tuning, frets = 15, flats = false, root = null, s
       }
       out.push(
         `<g class="${classes.filter(Boolean).join(' ')}" data-midi="${note.midi}" data-string="${note.string}" data-fret="${note.fret}" tabindex="0" role="button" aria-label="${noteLabel(note.midi, { flats })}">` +
-          `<circle cx="${cx}" cy="${cy}" r="${GEO.r}"/><text x="${cx}" y="${cy + 3.5}">${noteName(note.midi, { flats })}</text></g>`,
+          `<circle class="fb-hit" cx="${cx}" cy="${cy}" r="${GEO.hit}" fill="transparent" stroke="none"/><circle cx="${cx}" cy="${cy}" r="${GEO.r}"/><text x="${cx}" y="${cy + 3.5}">${noteName(note.midi, { flats })}</text></g>`,
       );
     }
   }

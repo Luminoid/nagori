@@ -1,4 +1,6 @@
-// Small DOM, formatting, and storage helpers shared by every page.
+// Small DOM, formatting, audio and storage helpers shared by every page.
+
+import { SHARP_NAMES, FLAT_NAMES, pitchClass } from './theory.js';
 
 export function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
@@ -56,9 +58,45 @@ export function durationValue(beat) {
   return beat.d[0] / beat.d[1];
 }
 
+export function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+/** The scroll behavior for the page's own scrolling: 'smooth', or 'auto' when the visitor asked for reduced motion (CSS scroll-behavior does not override an explicit option). */
+export function scrollBehavior() {
+  return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+}
+
+/** An AudioContext for playback, tuned for low latency; throws an Error with code `audio-unsupported` where the browser has none. */
+export function createAudioContext(options = { latencyHint: 'interactive' }) {
+  const Context = typeof window !== 'undefined' ? window.AudioContext || window.webkitAudioContext : null;
+  if (!Context) {
+    const err = new Error('Web Audio is not available in this browser');
+    err.code = 'audio-unsupported';
+    throw err;
+  }
+  return new Context(options);
+}
+
+/** Fetch and parse a JSON file; a failure is an Error with `code` 'http' (and `status`) or 'network', plus `url`, for i18n's errorText. */
 export async function loadJSON(url) {
-  const response = await fetch(url, { cache: 'no-cache' });
-  if (!response.ok) throw new Error(`${response.status} ${response.statusText} for ${url}`);
+  let response;
+  try {
+    response = await fetch(url, { cache: 'no-cache' });
+  } catch (cause) {
+    const err = new Error(`${url} could not be fetched`);
+    err.code = 'network';
+    err.url = url;
+    err.cause = cause;
+    throw err;
+  }
+  if (!response.ok) {
+    const err = new Error(`${response.status} ${response.statusText} for ${url}`);
+    err.code = 'http';
+    err.status = response.status;
+    err.url = url;
+    throw err;
+  }
   return response.json();
 }
 
@@ -109,15 +147,30 @@ export function formatBarList(bars, max = 6, { separator = ', ', more = '…' } 
   return text.join(separator);
 }
 
-export function setupThemeToggle() {
+const THEME_COLORS = { dark: '#0e1013', light: '#f5f5f2' }; // --bg of each theme, for the browser chrome
+
+/** The toggle's label names the theme it switches to, and the theme-color metas follow the page's theme rather than the system's. `label(next)` is the translated text. */
+export function setupThemeToggle(label = null) {
   const button = document.getElementById('theme-toggle');
   if (!button) return;
+  const root = document.documentElement;
+  const current = () => (root.dataset.theme === 'light' || (!root.dataset.theme && matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark');
+  const reflect = () => {
+    const theme = current();
+    for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.setAttribute('content', THEME_COLORS[theme]);
+    if (label) {
+      const text = label(theme === 'light' ? 'dark' : 'light');
+      button.setAttribute('aria-label', text);
+      button.title = text;
+    }
+  };
+  reflect();
+  if (typeof matchMedia === 'function') matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', reflect); // theme.js follows the system; the metas follow it
   button.addEventListener('click', () => {
-    const root = document.documentElement;
-    const isLight = root.dataset.theme === 'light' || (!root.dataset.theme && matchMedia('(prefers-color-scheme: light)').matches);
-    const next = isLight ? 'dark' : 'light';
+    const next = current() === 'light' ? 'dark' : 'light';
     root.dataset.theme = next;
     storage.set('nagori:theme', next);
+    reflect();
   });
 }
 
@@ -136,18 +189,15 @@ export function setupPrintTheme() {
   });
 }
 
-const SHARP_PITCH_NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
-const FLAT_PITCH_NAMES = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'G♭', 'G', 'A♭', 'A', 'B♭', 'B'];
-
 /**
  * Tab string labels from MIDI tuning, highest string first; a repeated top-string
  * name is lowercased (e B G D A E). Flats when the tuning has E♭, A♭ or B♭
  * strings (a half-step-down guitar), sharps otherwise (D A D F♯ B E).
  */
 export function stringNames(tuning) {
-  const classes = tuning.map((midi) => ((midi % 12) + 12) % 12);
+  const classes = tuning.map(pitchClass);
   const flats = classes.some((pc) => pc === 3 || pc === 8 || pc === 10);
-  const names = classes.map((pc) => (flats ? FLAT_PITCH_NAMES : SHARP_PITCH_NAMES)[pc]);
+  const names = classes.map((pc) => (flats ? FLAT_NAMES : SHARP_NAMES)[pc]);
   if (names.length > 1 && names[0] === names[names.length - 1]) names[0] = names[0].toLowerCase();
   return names;
 }

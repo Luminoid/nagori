@@ -4,7 +4,10 @@
 // returns beat geometry; renderSystem() turns one system into SVG markup.
 // Both are pure functions so they can be unit-tested in Node.
 
-import { escapeXml, formatChord, durationValue, stringNames } from './util.js';
+import { escapeXml, formatChord, durationValue, stringNames, clamp } from './util.js';
+import { beatFractions, beatIndexAt } from './bar-clock.js';
+
+export { beatFractions, beatIndexAt };
 
 const TAB = {
   STRING_GAP: 13,
@@ -33,32 +36,13 @@ function systemHeight(strings, lyrics = false) {
   return TAB.TOP + (strings - 1) * TAB.STRING_GAP + TAB.BOTTOM + (lyrics ? TAB.LYRIC_H : 0);
 }
 
-/** Start fraction (0..1) of each beat inside its measure, by cumulative duration. */
-export function beatFractions(measure) {
-  const total = measure.beats.reduce((a, b) => a + durationValue(b), 0) || 1;
-  let acc = 0;
-  return measure.beats.map((b) => {
-    const start = acc / total;
-    acc += durationValue(b);
-    return start;
-  });
-}
-
-/** Index of the beat playing at fraction `frac` (0..1) of the measure. */
-export function beatIndexAt(measure, frac) {
-  const starts = beatFractions(measure);
-  let idx = 0;
-  for (let i = 0; i < starts.length; i++) if (starts[i] <= frac + 1e-9) idx = i;
-  return idx;
-}
-
 /** x of a fraction of a measure, interpolated inside the beat that holds it; `fallback` for a measure without beats. */
-export function fractionX(beats, fractions, frac, fallback) {
+function fractionX(beats, fractions, frac, fallback) {
   if (!beats.length) return fallback;
   let k = 0;
   for (let i = 0; i < fractions.length; i++) if (fractions[i] <= frac + 1e-9) k = i;
   const span = (k + 1 < fractions.length ? fractions[k + 1] : 1) - fractions[k];
-  const along = span > 0 ? Math.min(1, Math.max(0, (frac - fractions[k]) / span)) : 0;
+  const along = span > 0 ? clamp((frac - fractions[k]) / span, 0, 1) : 0;
   return beats[k].x + along * beats[k].w;
 }
 
@@ -149,7 +133,7 @@ export function layoutTrack(track, availableWidth, { unit = TAB.UNIT, lyrics = n
 
 function fretText(note) {
   if (note.dead) return 'x';
-  const text = String(note.f);
+  const text = escapeXml(note.f);
   return note.tie || note.ghost ? `(${text})` : text;
 }
 
@@ -203,7 +187,7 @@ function neighborNote(system, mi, bi, string, direction) {
 /** "½", "full", "1½": how far a bend goes, in the tab's usual words. */
 function bendLabel(amount) {
   const known = { 0.25: '¼', 0.5: '½', 0.75: '¾', 1: 'full', 1.25: '1¼', 1.5: '1½', 2: '2' };
-  return known[amount] || String(amount);
+  return known[amount] || escapeXml(amount);
 }
 
 function restGlyph(type, x, mid) {
@@ -227,6 +211,12 @@ function restGlyph(type, x, mid) {
  * Render one system. ctx: { fingerFor(bar, beat, noteIndex), showFingers, lastBar, prevRing }.
  * The returned markup carries data attributes used for hit-testing and the cursor.
  */
+/**
+ * One system as SVG. `ctx`: fingerFor(measureIndex, beatIndex, noteIndex), showFingers,
+ * lastBar, prevRing (a let-ring run carried over from the previous system), barLabel(n)
+ * and ringLabel (translated texts), label (the group's accessible name). The drawing sits in
+ * one aria-hidden group; the bar hit rects after it are the keyboard targets.
+ */
 export function renderSystem(system, track, ctx = {}) {
   const strings = track.strings;
   const gap = TAB.STRING_GAP;
@@ -236,7 +226,9 @@ export function renderSystem(system, track, ctx = {}) {
   const mid = top + staffH / 2;
   const names = track.tuning ? stringNames(track.tuning) : Array.from({ length: strings }, (_, i) => String(strings - i));
   const out = [];
-  out.push(`<svg class="tab-svg" viewBox="0 0 ${system.width} ${system.height}" width="${system.width}" height="${system.height}" data-system="${system.index}" xmlns="http://www.w3.org/2000/svg">`);
+  const name = ctx.label || `Bars ${system.firstBar + 1}–${system.lastBar + 1}`;
+  out.push(`<svg class="tab-svg" viewBox="0 0 ${system.width} ${system.height}" width="${system.width}" height="${system.height}" data-system="${system.index}" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="${escapeXml(name)}">`);
+  out.push('<g aria-hidden="true">');
 
   // attach source measures for neighbor lookups
   for (const m of system.measures) m.source = track.measures[m.index];
@@ -261,8 +253,8 @@ export function renderSystem(system, track, ctx = {}) {
     }
     if (m.marker) out.push(`<text class="marker" x="${m.x + 3}" y="${Y.marker}">${escapeXml(m.marker)}</text>`);
     if (m.sig) {
-      out.push(`<text class="time-sig" x="${m.x + 4}" y="${mid - 1}">${m.sig[0]}</text>`);
-      out.push(`<text class="time-sig" x="${m.x + 4}" y="${mid + 11}">${m.sig[1]}</text>`);
+      out.push(`<text class="time-sig" x="${m.x + 4}" y="${mid - 1}">${escapeXml(m.sig[0])}</text>`);
+      out.push(`<text class="time-sig" x="${m.x + 4}" y="${mid + 11}">${escapeXml(m.sig[1])}</text>`);
     }
     out.push(`<text class="bar-number" x="${m.x + 3}" y="${sb + 36}">${m.index + 1}</text>`);
 
@@ -296,7 +288,7 @@ export function renderSystem(system, track, ctx = {}) {
       if ((!ring || last) && runStart !== null) {
         const endX = ring ? geo.x + geo.w - 8 : geo.x - 8;
         out.push(`<line class="ring-line" x1="${runStart.x}" y1="${Y.ring}" x2="${Math.max(endX, runStart.x + 4)}" y2="${Y.ring}"/>`);
-        if (runStart.label) out.push(`<text class="ring-label" x="${runStart.x}" y="${Y.ringLabel}">let ring</text>`);
+        if (runStart.label) out.push(`<text class="ring-label" x="${runStart.x}" y="${Y.ringLabel}">${escapeXml(ctx.ringLabel || 'let ring')}</text>`);
         runStart = null;
         lastRunBar = m.index;
       }
@@ -314,7 +306,7 @@ export function renderSystem(system, track, ctx = {}) {
 
       if (beat.rest) {
         out.push(restGlyph(beat.t, x, mid));
-          for (let d = 0; d < (beat.dots || 0); d++) out.push(`<circle class="dot" cx="${x + 6 + d * 3.5}" cy="${mid - 2}" r="1.3"/>`);
+        for (let d = 0; d < (beat.dots || 0); d++) out.push(`<circle class="dot" cx="${x + 6 + d * 3.5}" cy="${mid - 2}" r="1.3"/>`);
       } else {
         beat.notes.forEach((note, ni) => {
           const y = top + note.s * gap;
@@ -410,7 +402,7 @@ export function renderSystem(system, track, ctx = {}) {
           const by = sb + 25.5;
           out.push(`<path class="tuplet-bracket" d="M${tupletStart.x - 3} ${by + 2.5} V${by} H${cx - 5} M${cx + 5} ${by} H${x + 3} V${by + 2.5}"/>`);
         }
-        out.push(`<text class="tuplet" x="${cx}" y="${sb + 29}">${beat.tuplet || 3}</text>`);
+        out.push(`<text class="tuplet" x="${cx}" y="${sb + 29}">${escapeXml(beat.tuplet || 3)}</text>`);
         tupletStart = null;
       }
     });
@@ -420,11 +412,12 @@ export function renderSystem(system, track, ctx = {}) {
   for (const m of system.measures) {
     out.push(`<rect class="measure-bg" data-bar="${m.index}" x="${m.x}" y="0" width="${m.width}" height="${system.height}"/>`);
   }
+  out.push('</g>');
   for (const m of system.measures) {
     const barLabel = ctx.barLabel ? ctx.barLabel(m.index + 1) : `Bar ${m.index + 1}`;
     out.push(`<rect class="measure-hit" data-bar="${m.index}" x="${m.x}" y="0" width="${m.width}" height="${system.height}" tabindex="0" role="button" aria-label="${escapeXml(barLabel)}"/>`);
   }
-  out.push(`<rect class="cursor is-hidden" data-cursor x="0" y="${top - 8}" width="0" height="${staffH + 16}" rx="3"/>`);
+  out.push(`<rect class="cursor is-hidden" data-cursor aria-hidden="true" x="0" y="${top - 8}" width="0" height="${staffH + 16}" rx="3"/>`);
   out.push('</svg>');
   return out.join('');
 }

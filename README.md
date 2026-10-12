@@ -70,14 +70,15 @@ index.html               song list
 songs/<id>.html          one static page per song, written by make index from song.html: the URL to share, with its own title and Open Graph data
 js/home.js               home page: song cards, the filter and the sort control
 js/song-sort.js          the home page's sort orders and the artist and key grouping (pure functions)
-js/local-songs.js        the visitor's own songs: reading a folder (picker, drop, file list), checking it, the IndexedDB store
+js/local-songs.js        the visitor's own songs: reading a folder (picker, drop, file list), checking it, the IndexedDB store (a light row per song for the list, the full song beside it)
 song.html                song page (chords and tab views)
 tools.html               metronome, fretboard note map, tuner
 404.html                 not-found page (static hosts serve it for unknown paths)
 manifest.webmanifest     name and icons for "add to home screen"
 robots.txt, sitemap.xml  for crawlers (make index writes both once data/site.json has a url)
 _headers                 security headers for Cloudflare Pages and Netlify
-sw.js                    service worker: the app shell and every visited page and song, network first
+_redirects               serves /favicon.ico from the icons folder on those hosts
+sw.js                    service worker: the app shell cache first on a live host (refreshed after navigations), every visited song network first
 icons/                   favicon (SVG and PNG), home-screen icons, the Open Graph card and its SVG source
 .github/social-preview.png  the card GitHub shows when the repository is shared (1280 × 640)
 css/styles.css           design tokens (dark and light), layout, tab and diagram styles
@@ -89,7 +90,8 @@ js/site.js               data/site.json: site name, default language, home page 
 js/offline.js            the service worker's shell list, request strategy and registration
 js/chord-diagram.js      chord and position diagrams as SVG
 js/chord-sheet.js        chords view
-js/video-sync.js         YouTube player wrapper and bar clock
+js/bar-clock.js          the bar clock (time to bar and back) and the beat fractions, shared by the renderer, the audio engine and the video sync
+js/video-sync.js         YouTube player wrapper
 js/tab-audio.js          tab playback: tempo clock, note events, string synthesis, scheduler (pure parts run in Node)
 js/dsp.js                biquads, FFT convolution, the synthesized room and the modal guitar body shared by the live graph and the offline render
 js/i18n.js               English and Chinese strings, language toggle, translation of the song data's recurring words
@@ -110,7 +112,7 @@ scripts/fingering-report.mjs  review tool for computed fingerings
 scripts/songlib.py            what every importer shares: sections, tempo, chord timeline, sheets, writing
 scripts/import-musicxml.py    MusicXML importer (Guitar Pro, MuseScore, TuxGuitar exports)
 scripts/validate-song.py      checks a song folder against docs/song-format.md
-scripts/build-index.py        rebuilds data/songs.json from the song folders
+scripts/build-index.py        rebuilds data/songs.json from the song folders, writes songs/<id>.html, sitemap.xml, robots.txt and 404.html's base, and private/songs.json
 scripts/serve.py              development server (make serve): pages with or without their .html, 404.html for unknown paths, nothing cached
 examples/twelve-bar-blues/    a song written by hand, the smallest complete example
 data/site.json                site configuration
@@ -119,6 +121,7 @@ scripts/propose-library.mjs   drafts chord-library voicings from a track's shape
 scripts/render-audio.mjs      renders the tab playback to a WAV file
 tests/                   node --test suites (tests/helpers holds the fake AudioContext) and python unittest suites (tests/fixtures holds a MusicXML score)
 Makefile, LICENSE        the commands above; MIT
+.editorconfig            indentation and line endings for editors (there is no formatter)
 ```
 
 Scripts run from the command line are kebab-case; the modules they import (`songlib.py`, `chord_detect.py`) are snake_case so Python can import them.
@@ -207,13 +210,13 @@ The guitar sound is a preset over the same string model (`SOUNDS` in `js/tab-aud
 Static hosting, nothing to build: upload the folder, or point GitHub Pages, Cloudflare Pages or Netlify at the repository. Every path is relative, so the site works from a sub-path too. Before the first deploy:
 
 - Set `url` in `data/site.json` to the site's address (this copy: `https://guitar.luminoid.dev`) and run `make index`: it writes `sitemap.xml` and `robots.txt` for that address (robots.txt only counts at a domain's root; on a sub-path host submit the sitemap directly). `copyright` in the same file is the line every footer ends with.
-- The song pages that `make index` writes carry canonical, hreflang, `og:url` and `og:image` links for the `url` in `site.json`, plus structured data. `index.html` and `tools.html` carry the same site-wide tags by hand (`og:image` points at `icons/og.png`, a 1200×630 card whose source is `icons/og.svg`); a fork changes those addresses along with the name.
+- The song pages that `make index` writes carry canonical, `og:url` and `og:image` links for the `url` in `site.json`, Twitter card tags, structured data, and the song's head (title, artist, key, tempo, tuning, bars) as static HTML, so a crawler without JavaScript still reads something. `index.html` and `tools.html` carry the same site-wide tags by hand (`og:image` points at `icons/og.png`, a 1200×630 card whose source is `icons/og.svg`); a fork changes those addresses along with the name. There are no hreflang links: the two languages share one address and the page translates itself, which search engines do not treat as separate pages.
 - `_headers` holds the security headers for Cloudflare Pages and Netlify: a content security policy that allows the YouTube IFrame API and player and no inline scripts (the theme bootstrap is `js/theme.js` for that reason), and a permissions policy that keeps the microphone available to the tuner. Other hosts set the same headers their own way, or go without.
-- Cloudflare Pages and GitHub Pages serve `song.html` at `/song` and `songs/<id>.html` at `/songs/<id>` (Cloudflare redirects the `.html` form there). Set `cleanUrls` to true in `data/site.json` for such a host and run `make index`: the pages' links, the canonical and hreflang addresses, the structured data and the sitemap then use the short form, and the `_headers` rule that keeps `song` out of search results covers both spellings. `tools.html` carries its canonical tags by hand, so drop the `.html` there too. Leave `cleanUrls` off for a host that serves only the file names; `make serve` handles both forms, like those hosts.
-- Hosts cache scripts and styles in the browser as they see fit (Cloudflare's zone default keeps them for four hours, over the `_headers` rules), so after a deploy a returning visitor could run an old script against a new page. The service worker makes that a non-issue: on a live host it serves the app shell (the pages, scripts, styles and icons) from its own cache, filled past the browser's cache when it installs, and after a navigation it fetches the whole shell again, at most once every five minutes, and swaps the set in together. A deploy reaches a returning visitor on their next navigation after that check; the song index and song data are always fetched first. No host setting is needed; the `_headers` cache rules only serve browsers without service workers.
+- Cloudflare Pages and GitHub Pages serve `song.html` at `/song` and `songs/<id>.html` at `/songs/<id>` (Cloudflare redirects the `.html` form there). Set `cleanUrls` to true in `data/site.json` for such a host and run `make index`: the pages' links, the canonical addresses, the structured data and the sitemap then use the short form, and the `_headers` rule that keeps `song` out of search results covers both spellings. `tools.html` carries its canonical tags by hand, so drop the `.html` there too. Leave `cleanUrls` off for a host that serves only the file names; `make serve` handles both forms, like those hosts.
+- Hosts cache scripts and styles in the browser as they see fit (a Cloudflare zone's Browser Cache TTL, four hours by default, raises the `_headers` cache rules for `js/`, `css/` and `sw.js` to that floor; set Caching → Configuration → Browser Cache TTL to "Respect Existing Headers" for the rules to apply), so after a deploy a returning visitor could run an old script against a new page. The service worker makes that a non-issue: on a live host it serves the app shell (the pages, scripts, styles and icons) from its own cache, filled past the browser's cache when it installs, and after any navigation, a song's own page included, it fetches the whole shell again, at most once every five minutes, and swaps the set in together (a refresh that fails is tried again on the next navigation). A deploy reaches a returning visitor on their next navigation after that check; the song index and song data are always fetched first. The `_headers` cache rules only serve browsers without service workers.
 - Cloudflare Web Analytics, when enabled on the Pages project, injects a beacon script; the content security policy allows it and nothing else from outside the site and YouTube.
 - The tuner's microphone needs HTTPS, which the hosts above provide.
-- Those hosts serve `404.html` for unknown paths. Its links and assets are relative, right for a site at the domain root; a fork under a sub-path adds `<base href="/that-path/">` to it (an inline stylesheet keeps the page readable either way).
+- Those hosts serve `404.html` for unknown paths, nested ones included (`/songs/<a removed song>`), where its relative links and assets would resolve under that folder. Once `url` is set in `data/site.json`, `make index` writes `<base href="/">` (or the url's path) into `404.html` so the page's links, styles and scripts work from any depth; an inline stylesheet keeps the page readable even without that. `_redirects` serves `/favicon.ico` from the icons folder for crawlers that ask for it by name, and `_headers` keeps the repository's tooling and docs, which deploy with the site, out of search results.
 - `sw.js` is the service worker (browsers fetch it past their cache, so the `no-cache` rule in `_headers` is a courtesy). It keeps every page under its path without the `.html`, so a page reached either way is answered offline on any host, and on localhost it fetches everything from the network first so an edit shows on the next reload. After adding a file to the shell list in `js/offline.js`, bump `CACHE` there so old copies are dropped (the test suite checks that every module the pages import is on the list).
 - The content security policy allows no inline styles except the small block in `404.html`, which it names by hash; after editing that block, run `make test` and copy the hash the failing test prints into `_headers`.
 

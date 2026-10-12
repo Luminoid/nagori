@@ -1,7 +1,23 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { stringNames } from '../js/util.js';
+import { stringNames, clamp, scrollBehavior, createAudioContext, loadJSON } from '../js/util.js';
 import { layoutTrack, renderSystem } from '../js/tab-renderer.js';
+
+test('clamp, the reduced-motion scroll behavior, and the audio context helper outside a browser', async () => {
+  assert.equal(clamp(5, 0, 3), 3);
+  assert.equal(clamp(-1, 0, 3), 0);
+  assert.equal(clamp(2, 0, 3), 2);
+  assert.equal(scrollBehavior(), 'smooth', 'no matchMedia here, so no reduced-motion preference');
+  assert.throws(() => createAudioContext(), (err) => err.code === 'audio-unsupported');
+  const previous = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: false, status: 404, statusText: 'Not Found' });
+  await assert.rejects(loadJSON('data/x.json'), (err) => err.code === 'http' && err.status === 404 && err.url === 'data/x.json');
+  globalThis.fetch = async () => {
+    throw new TypeError('Failed to fetch');
+  };
+  await assert.rejects(loadJSON('data/y.json'), (err) => err.code === 'network' && err.url === 'data/y.json');
+  globalThis.fetch = previous;
+});
 
 test('stringNames derives tab labels from MIDI tuning', () => {
   assert.deepEqual(stringNames([64, 59, 55, 50, 45, 40]), ['e', 'B', 'G', 'D', 'A', 'E']);

@@ -1,18 +1,18 @@
 // Song page controller: header, chords/tab views, video sync, positions.
 
-import { h, clear, loadJSON, storage, formatChord, chordKey, formatTime, formatBarList, setupThemeToggle, setupPrintTheme, debounce, stringNames, isEditing } from './util.js';
-import { layoutTrack, renderSystem, beatIndexAt } from './tab-renderer.js';
+import { h, clear, loadJSON, storage, formatChord, chordKey, formatTime, formatBarList, setupThemeToggle, setupPrintTheme, debounce, stringNames, isEditing, clamp, scrollBehavior } from './util.js';
+import { layoutTrack, renderSystem } from './tab-renderer.js';
+import { beatIndexAt, BarClock } from './bar-clock.js';
 import { analyzeTrack, positionsBySection, fingerString } from './fingering.js';
 import { libraryFor, STANDARD_TUNING } from './chord-library.js';
 import { loadSite, applySite, pageTitle, siteText, pageHref } from './site.js';
 import { registerOffline } from './offline.js';
-import { openStore } from './local-songs.js';
 import { parseKey, tuningFor } from './theory.js';
 import { diagramSVG } from './chord-diagram.js';
-import { renderChordSheet } from './chord-sheet.js';
-import { BarClock, VideoSync } from './video-sync.js';
+import { VideoSync } from './video-sync.js';
 import { TabPlayer, tabClock, SOUNDS, SOUND_AUTO } from './tab-audio.js';
-import { t, applyLang, setupLanguageToggle, sectionName, roleName, tuningName, keyName, parens } from './i18n.js';
+import { t, applyLang, setupLanguageToggle, sectionName, roleName, tuningName, keyName, parens, errorText, themeLabel } from './i18n.js';
+// js/local-songs.js (the browser's store) and js/chord-sheet.js (the chords view) are imported when a page needs them.
 
 const params = new URLSearchParams(location.search);
 /** songs/<id>.html names its song on <main data-song>; song.html takes ?id=. */
@@ -27,6 +27,7 @@ let localRecord = null; // the store record of a visitor's own song: its song.js
 /** The song.json for an id, from the site's files or from the browser's store. */
 async function loadSongJSON(id) {
   if (BASE !== 'local') return loadJSON(`${SONG_ROOT}${id}/song.json`);
+  const { openStore } = await import('./local-songs.js');
   const store = await openStore();
   localRecord = store ? await store.get(id) : null;
   if (!localRecord) throw new Error(t('local.missing'));
@@ -123,9 +124,13 @@ function updateUrl() {
   if (state.view === 'tab' && state.trackId) next.set('track', state.trackId);
   const query = `${location.pathname}?${next}`;
   history.replaceState(null, '', query);
-  // The skip link names this address: a bare "#app" would resolve against the song pages' <base> and reload the page.
+  setSkipLink();
+}
+
+/** The skip link names the page's own address: a bare "#app" would resolve against the song pages' <base> and reload the page. */
+function setSkipLink() {
   const skip = document.querySelector('.skip-link');
-  if (skip) skip.setAttribute('href', `${query}#app`);
+  if (skip) skip.setAttribute('href', `${location.pathname}${location.search}#app`);
 }
 
 function loadTrackFile(meta) {
@@ -201,7 +206,7 @@ function renderSidebar() {
   const sections = song.sections;
   els.ytMount = h('div', { id: 'yt-mount' });
   els.videoFrame = h('div', { class: 'video-frame' }, els.ytMount, h('div', { class: 'video-placeholder' }, song.video ? t('video.loading') : t('video.none')));
-  els.playBtn = h('button', { class: 'btn primary', type: 'button', onclick: () => state.sync?.toggle() }, playIcon(false), t('transport.play'));
+  els.playBtn = h('button', { class: 'btn primary', type: 'button', 'aria-keyshortcuts': 'Space', title: t('transport.playHint'), onclick: () => state.sync?.toggle() }, playIcon(false), t('transport.play'));
   els.timeLabel = h('span', { class: 'meta-chip' }, h('b', {}, '0:00'), h('span', {}, ' / 0:00'));
   els.speed = h(
     'select',
@@ -229,8 +234,8 @@ function renderSidebar() {
     h('label', { class: 'toggle' }, els.autoscroll, t('transport.follow')),
   );
 
-  els.sourceVideo = h('button', { type: 'button', 'aria-pressed': 'true', onclick: () => setSource('video') }, t('source.video'));
-  els.sourceTab = h('button', { type: 'button', 'aria-pressed': 'false', onclick: () => setSource('tab') }, t('source.tab'));
+  els.sourceVideo = h('button', { type: 'button', 'aria-pressed': 'true', onclick: () => setSource('video').catch(showPlayerError) }, t('source.video'));
+  els.sourceTab = h('button', { type: 'button', 'aria-pressed': 'false', onclick: () => setSource('tab').catch(showPlayerError) }, t('source.tab'));
   els.clickToggle = h('input', { type: 'checkbox', onchange: (e) => state.tab?.setClick(e.target.checked) });
   els.clickLabel = h('label', { class: 'toggle', title: t('source.clickTitle'), style: { display: 'none' } }, els.clickToggle, t('source.click'));
   els.mixer = h('div', { class: 'mixer', role: 'group', 'aria-label': t('source.parts'), style: { display: 'none' } });
@@ -331,7 +336,7 @@ function seekBar(bar, frac = 0) {
 /** A player that could not be built (a track file missing, audio refused): say so in the sidebar. */
 function showPlayerError(err) {
   if (!els.playerError) return;
-  els.playerError.textContent = t('player.error', { message: err.message });
+  els.playerError.textContent = t('player.error', { message: errorText(err) });
   els.playerError.hidden = false;
 }
 
@@ -339,7 +344,7 @@ async function initPlayers() {
   const song = state.song;
   if (song.video && song.video.provider === 'youtube') {
     const clock = new BarClock(song.video.barTimes, { bpm: song.bpm, timeSignature: song.timeSignature });
-    const video = new VideoSync({ mount: els.ytMount, videoId: song.video.id, clock, offset: storage.get(offsetKey(), 0) });
+    const video = new VideoSync({ mount: els.ytMount, videoId: song.video.id, clock, offset: storage.get(offsetKey(), 0), title: song.video.title || song.title });
     state.video = video;
     setOffset(video.offset);
     video.addEventListener('tick', (e) => {
@@ -347,7 +352,7 @@ async function initPlayers() {
     });
     video.addEventListener('state', (e) => {
       // Pressing play inside the YouTube frame makes the video the source again.
-      if (e.detail.playing && state.sync !== video) setSource('video', { fromPlayer: true });
+      if (e.detail.playing && state.sync !== video) setSource('video', { fromPlayer: true }).catch(showPlayerError);
       else if (state.sync === video) setPlaying(e.detail.playing);
     });
     video
@@ -358,7 +363,7 @@ async function initPlayers() {
       })
       .catch((err) => {
         const placeholder = els.videoFrame.querySelector('.video-placeholder');
-        if (placeholder) placeholder.textContent = t('video.unavailable', { message: err.message });
+        if (placeholder) placeholder.textContent = t('video.unavailable', { message: errorText(err) });
         els.sourceVideo.disabled = true;
         if (state.sync === video) setSource('tab', { remember: false }).catch(showPlayerError);
       });
@@ -403,8 +408,9 @@ function ensureTabPlayer() {
 /**
  * Switch between the video and the tab player, carrying the bar position, speed
  * and loop across. `fromPlayer`: the video started on its own, keep its position.
+ * `remember` is false for the page's own fallbacks (no video, a video that
+ * failed), which must not overwrite the listener's choice.
  */
-/** `remember` is false for the page's own fallbacks (no video, a video that failed), which must not overwrite the listener's choice. */
 async function setSource(source, { fromPlayer = false, remember = true } = {}) {
   const target = source === 'tab' ? await ensureTabPlayer() : state.video;
   if (!target) return;
@@ -436,7 +442,6 @@ function applySourceUI() {
   state.lastSecond = -1;
 }
 
-/** One chip per part; a pressed chip plays, an unpressed one is muted (mute the part you are practising). */
 /** Pick the guitar sound for tab playback (a SOUNDS key); remembered across songs. */
 function setSound(name) {
   state.sound = soundChoice(name);
@@ -446,6 +451,7 @@ function setSound(name) {
   if (state.tab) state.tab.setSound(state.sound);
 }
 
+/** One chip per part; a pressed chip plays, an unpressed one is muted (mute the part you are practising). */
 function buildMixer(player) {
   clear(els.mixer);
   const names = state.song.tracks.map((track) => track.name);
@@ -514,7 +520,7 @@ function onTick({ time, bar, frac, before, playing }) {
   if (sectionIndex >= 0) {
     const { startBar, endBar } = sectionRange(sectionIndex);
     const p = ((bar - startBar + frac) / (endBar - startBar + 1)) * 100;
-    els.sectionBar.children[sectionIndex].style.setProperty('--p', `${Math.min(100, Math.max(0, p)).toFixed(1)}%`);
+    els.sectionBar.children[sectionIndex].style.setProperty('--p', `${clamp(p, 0, 100).toFixed(1)}%`);
   }
   if (state.view === 'tab') updateCursor(bar, frac, playing);
 }
@@ -524,7 +530,7 @@ function applySheetActive(sectionIndex, chord, playing) {
   const { sectionEl } = state.sheet.setActive(name, chord);
   if (sectionEl && playing && state.autoscroll && sectionEl !== state.lastScrolledSection) {
     state.lastScrolledSection = sectionEl;
-    sectionEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    sectionEl.scrollIntoView({ block: 'center', behavior: scrollBehavior() });
   }
 }
 
@@ -578,7 +584,7 @@ function updateCursor(bar, frac, playing) {
   if (!system || !svg) return;
   if (systemIndex !== state.pos.system) {
     hideCursor();
-    if (playing && state.autoscroll) state.systemEls[systemIndex].scrollIntoView({ block: 'center', behavior: 'smooth' });
+    if (playing && state.autoscroll) state.systemEls[systemIndex].scrollIntoView({ block: 'center', behavior: scrollBehavior() });
   }
   if (bar !== state.pos.bar) {
     svg.querySelector('.measure-bg.is-active')?.classList.remove('is-active');
@@ -630,10 +636,8 @@ function renderToolbar() {
     h('span', { class: 'spacer' }),
     h('label', { class: 'toggle' }, fingersToggle, t('toolbar.fingers')),
     ...(lyricsToggle ? [h('label', { class: 'toggle' }, lyricsToggle, t('toolbar.lyrics'))] : []),
-    h('a', { class: 'btn small', href: '#positions', onclick: (e) => {
-      e.preventDefault(); // a bare fragment would resolve against <base> on songs/<id>.html
-      document.getElementById('positions')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-    } }, t('toolbar.positions')),
+    // A button, not a fragment link: "#positions" would resolve against <base> on songs/<id>.html for anything but a plain click.
+    h('button', { class: 'btn small', type: 'button', onclick: () => document.getElementById('positions')?.scrollIntoView({ block: 'start', behavior: scrollBehavior() }) }, t('toolbar.positions')),
   );
 }
 
@@ -646,7 +650,7 @@ async function selectTrack(trackId) {
   try {
     entry = await getTrack(trackId);
   } catch (err) {
-    if (state.trackId === trackId) clear(els.tabView).append(h('p', { class: 'status error' }, t('track.loadError', { message: err.message })));
+    if (state.trackId === trackId) clear(els.tabView).append(h('p', { class: 'status error' }, t('track.loadError', { message: errorText(err) })));
     return;
   }
   if (state.trackId !== trackId) return;
@@ -674,7 +678,15 @@ function renderTab(entry) {
   let prevRing = false;
   for (const system of state.layout) {
     const el = h('div', { class: 'tab-system', dataset: { system: system.index } });
-    el.innerHTML = renderSystem(system, entry.track, { fingerFor: entry.analysis.fingerFor, showFingers: true, lastBar, prevRing, barLabel: (n) => t('sheet.bar', { n }) });
+    el.innerHTML = renderSystem(system, entry.track, {
+      fingerFor: entry.analysis.fingerFor,
+      showFingers: true,
+      lastBar,
+      prevRing,
+      barLabel: (n) => t('sheet.bar', { n }),
+      ringLabel: t('tab.letRing'),
+      label: t('tab.systemLabel', { from: system.firstBar + 1, to: system.lastBar + 1 }),
+    });
     els.tabView.append(el);
     state.systemEls.push(el);
     for (const m of system.measures) state.barToSystem[m.index] = system.index;
@@ -707,7 +719,7 @@ function buildCard(card, compact) {
     seekBar(card.bars[0] - 1);
     if (state.view === 'tab') {
       const systemIndex = state.barToSystem[card.bars[0] - 1];
-      state.systemEls[systemIndex]?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      state.systemEls[systemIndex]?.scrollIntoView({ block: 'center', behavior: scrollBehavior() });
     }
   };
   el.addEventListener('click', go);
@@ -776,8 +788,8 @@ function revealSidebarCard(el) {
   const c = el.getBoundingClientRect();
   const margin = 8;
   const fits = c.height <= g.height - 2 * margin;
-  if (c.top < g.top + margin || (!fits && c.top !== g.top + margin)) grid.scrollBy({ top: c.top - g.top - margin, behavior: 'smooth' }); // a card taller than the box shows its top
-  else if (fits && c.bottom > g.bottom - margin) grid.scrollBy({ top: c.bottom - g.bottom + margin, behavior: 'smooth' });
+  if (c.top < g.top + margin || (!fits && c.top !== g.top + margin)) grid.scrollBy({ top: c.top - g.top - margin, behavior: scrollBehavior() }); // a card taller than the box shows its top
+  else if (fits && c.bottom > g.bottom - margin) grid.scrollBy({ top: c.bottom - g.bottom + margin, behavior: scrollBehavior() });
 }
 
 // --- Views --------------------------------------------------------------------
@@ -791,6 +803,8 @@ async function renderView() {
   if (state.view === 'chords') {
     const container = h('div', { id: 'chords-view' });
     els.content.append(container);
+    const { renderChordSheet } = await import('./chord-sheet.js');
+    if (state.view !== 'chords') return; // switched away while the module loaded
     const guitar = state.song.tracks.find((tr) => tr.kind === 'guitar' && tr.tuning);
     const nonStandard = guitar && guitar.tuning.some((m, i) => m !== STANDARD_TUNING[i]);
     state.sheet = renderChordSheet(container, state.song, {
@@ -827,6 +841,11 @@ function setView(view) {
   renderView();
 }
 
+/** A link to another site in a new tab, saying so for screen readers. */
+function newTabLink(href, text) {
+  return h('a', { href, target: '_blank', rel: 'noopener', title: t('link.newTab') }, text, h('span', { class: 'sr-only' }, parens(t('link.newTab'))));
+}
+
 // --- Boot ---------------------------------------------------------------------
 
 /** The page's own set-up, everything after the song is loaded; anything it throws is shown in place of the page. */
@@ -848,7 +867,7 @@ async function render(app) {
     ...(sourceText
       ? [
           t('footer.transcription'),
-          source.url ? h('a', { href: source.url, target: '_blank', rel: 'noopener' }, sourceText) : h('span', {}, sourceText),
+          /^https?:\/\//i.test(source.url || '') ? newTabLink(source.url, sourceText) : h('span', {}, sourceText),
           source.author && source.revisionId
             ? t('footer.byRevision', { author: source.author, id: source.revisionId })
             : source.author
@@ -861,7 +880,7 @@ async function render(app) {
       : BASE === 'local'
         ? [t('footer.local')]
         : []),
-    ...(song.video ? [t('footer.video'), h('a', { href: `https://www.youtube.com/watch?v=${song.video.id}`, target: '_blank', rel: 'noopener' }, song.video.title || 'YouTube'), t('footer.period')] : []),
+    ...(song.video ? [t('footer.video'), newTabLink(`https://www.youtube.com/watch?v=${encodeURIComponent(song.video.id)}`, song.video.title || 'YouTube'), t('footer.period')] : []),
     t('footer.fingerings'),
     siteText('copyright') ? ` ${siteText('copyright')}` : '',
   );
@@ -871,13 +890,12 @@ async function render(app) {
   document.addEventListener('keydown', (e) => {
     if (isEditing(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === ' ') {
-      if (e.target.closest?.('button, a')) return; // space activates the focused control
+      if (e.target.closest?.('button, a, [role="button"]')) return; // space activates the focused control (a bar, a position card)
       e.preventDefault();
       state.sync?.toggle();
     } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
       e.preventDefault();
-      const bar = Math.max(0, Math.min(song.bars - 1, Math.max(0, state.pos.bar) + (e.key === 'ArrowRight' ? 1 : -1)));
-      seekBar(bar);
+      seekBar(clamp(Math.max(0, state.pos.bar) + (e.key === 'ArrowRight' ? 1 : -1), 0, song.bars - 1));
     }
   });
 
@@ -902,10 +920,12 @@ async function render(app) {
 }
 
 async function main() {
+  applyLang(); // the static head and labels in the visitor's language before anything has loaded; again below, after site.json may have set the default
+  setSkipLink();
   const [, songResult] = await Promise.allSettled([loadSite(), songId ? loadSongJSON(songId) : Promise.resolve(null)]);
   applyLang();
   applySite();
-  setupThemeToggle();
+  setupThemeToggle(themeLabel);
   setupPrintTheme();
   setupLanguageToggle();
   registerOffline();
@@ -921,9 +941,10 @@ async function main() {
       state.song = songResult.value;
     }
     DATA_BASE = `${SONG_ROOT}${songId}/`;
+    for (const meta of state.song.tracks || []) loadTrackFile(meta).catch(() => {}); // every part starts loading now, in parallel; the views and the player await the same promises
     await render(app);
   } catch (err) {
-    clear(app).append(h('p', { class: 'status error' }, t('song.loadError', { id: songId, message: err.message })));
+    clear(app).append(h('h1', {}, t('song.loadErrorTitle')), h('p', { class: 'status error' }, t('song.loadError', { id: songId, message: errorText(err) })));
     return;
   }
   initPlayers().catch(showPlayerError);

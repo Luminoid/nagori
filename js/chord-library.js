@@ -7,6 +7,7 @@
 
 import { chordKey } from './util.js';
 import { parseVoicing } from './chord-diagram.js';
+import { pitchClass } from './theory.js';
 
 export const STANDARD_TUNING = [64, 59, 55, 50, 45, 40];
 const SHARP = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
@@ -95,7 +96,7 @@ function build() {
     const spellings = SHARP[pc] === FLAT[pc] ? [SHARP[pc]] : [SHARP[pc], FLAT[pc]];
     for (const [suffix, refString, pattern, fingers, interval = 0] of MOVABLE) {
       const openPitch = STANDARD_TUNING[refString] % 12;
-      const fret = (((pc + interval - openPitch) % 12) + 12) % 12;
+      const fret = pitchClass(pc + interval - openPitch);
       if (fret === 0) continue; // the open chord covers it, or the shape would need an open string
       for (const root of spellings) add(root + suffix, transpose(pattern, fret), fingers, fret);
     }
@@ -160,7 +161,7 @@ export const QUALITIES = [
 
 /** A dictionary entry: the chord name for a root pitch class and a quality, and its built-in voicings (open first). */
 export function dictionaryEntry(pc, suffix, { flats = false } = {}) {
-  const root = (flats ? FLAT : SHARP)[((pc % 12) + 12) % 12];
+  const root = (flats ? FLAT : SHARP)[pitchClass(pc)];
   const name = root + suffix;
   return { name, voicings: sharedLibrary(STANDARD_TUNING)[chordKey(name)] || [] };
 }

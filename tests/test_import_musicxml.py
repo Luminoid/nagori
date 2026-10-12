@@ -228,6 +228,31 @@ class ValidatorTest(unittest.TestCase):
             for expected in ("should match the folder name", "title is required", "out of range", "finger on the open string", "fingeringOverrides key", "defaultTrack", "barTimes must have one start time per bar", "lower-case letters", "sound must be one of", "level must be between", "differs from song.json", "t must be one of", "string 6 outside", "longer than a 4/4 bar"):
                 self.assertIn(expected, problems)
 
+    def test_unreferenced_track_files_and_flag_types_are_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "twelve-bar-blues"
+            shutil.copytree(ROOT / "examples" / "twelve-bar-blues", folder)
+            self.assertEqual(validator.validate_song(folder), [])
+            shutil.copy(folder / "tracks" / "guitar.json", folder / "tracks" / "old.json")
+            problems = validator.validate_song(folder)
+            self.assertEqual(problems, ["twelve-bar-blues: tracks/old.json is not referenced by song.json"])
+            (folder / "tracks" / "old.json").unlink()
+            track_path = folder / "tracks" / "guitar.json"
+            track = json.loads(track_path.read_text())
+            beat = track["measures"][0]["beats"][0]
+            beat.update({"tuplet": 1, "dots": -1, "ring": 1, "chord": "", "stroke": "sideways"})
+            beat["notes"][0].update({"hp": "yes", "tie": 0})
+            track_path.write_text(json.dumps(track))
+            song_path = folder / "song.json"
+            song = json.loads(song_path.read_text())
+            song.update({"timeSignatures": [[4]], "tuning": ["E", "A"], "duration": "3:5"})
+            song["tracks"][0]["role"] = 7
+            song_path.write_text(json.dumps(song))
+            problems = validator.validate_song(folder)
+            at = "guitar.json bar 1 beat 1"
+            for expected in (f"{at}: tuplet must be a whole number of 2 or more", f"{at}: dots must be a whole number", f"{at}: ring must be true or false", f"{at}: chord must be a chord name", f"{at}: stroke must be one of ('down', 'up')", f"{at} note 1: hp must be true or false", f"{at} note 1: tie must be true or false", "twelve-bar-blues: timeSignatures must be a list of [beats, unit]", "twelve-bar-blues: tuning must be a text label", "twelve-bar-blues: duration must be m:ss", "twelve-bar-blues track guitar: role must be text"):
+                self.assertIn(expected, problems)
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -286,22 +311,38 @@ class IndexAndExamplesTest(unittest.TestCase):
             self.assertIn('<base href="../">', page)
             self.assertIn('data-song="twelve-bar-blues"', page)
             self.assertIn("<title>Twelve-Bar Blues in E · Traditional · Tabs</title>", page)
+            self.assertIn('<meta name="twitter:title" content="Twelve-Bar Blues in E · Traditional · Tabs">', page)
+            self.assertIn('content="Chords, tab and finger positions for Twelve-Bar Blues in E by Traditional."', page)
+            self.assertNotIn("video sync", page, "a song without a video does not promise one")
+            self.assertNotIn('<meta name="robots"', page, "the generic viewer is noindex; its pages are what gets indexed")
             self.assertIn('"@type": "MusicComposition"', page)
             self.assertNotIn("canonical", page)
+            self.assertNotIn("og:image", page, "no url, no image address")
             self.assertNotIn('href="#app"', page, "the skip link must not resolve against <base>")
+            self.assertIn('<link rel="modulepreload" href="../js/tab-audio.js">', page, "without a url, preload links climb out of the pages folder")
+            self.assertIn("<h1>Twelve-Bar Blues in E</h1>", page, "the head is static HTML before the script runs")
+            self.assertIn('<div class="artist">Traditional</div>', page)
+            self.assertIn('<span class="meta-chip"><span data-i18n="meta.key">Key</span> <b>E</b></span>', page)
+            self.assertIn('<span class="meta-chip"><span data-i18n="meta.time">Time</span> <b>4/4</b></span>', page)
+            self.assertIn('<span class="meta-chip"><span data-i18n="meta.bars">Bars</span> <b>12</b></span>', page)
+            self.assertLess(page.index("song-head"), page.index("song.loading"), "the head comes before the loading line it precedes")
             (root.parent / "site.json").write_text(json.dumps({"name": "Tabs", "url": "https://tabs.example.com/"}))
             build_index(root)
             page = (top / "songs" / "twelve-bar-blues.html").read_text()
             self.assertIn('<link rel="canonical" href="https://tabs.example.com/songs/twelve-bar-blues.html">', page)
-            self.assertIn('hreflang="zh-Hans"', page)
+            self.assertNotIn("hreflang", page)
+            self.assertIn('<meta property="og:image" content="https://tabs.example.com/icons/og.png">', page)
+            self.assertIn('<meta property="og:image:width" content="1200">', page)
+            self.assertIn('<meta property="og:image:height" content="630">', page)
+            self.assertIn('<meta property="og:image:alt" content="Tabs: guitar chords, tabs and practice tools">', page)
             self.assertIn("<loc>https://tabs.example.com/songs/twelve-bar-blues.html</loc>", (top / "sitemap.xml").read_text())
-            self.assertIn('<link rel="modulepreload" href="../js/tab-audio.js">', page, "preload links resolve against the page's folder, not <base>")
+            self.assertIn('<link rel="modulepreload" href="/js/tab-audio.js">', page, "preload links are root-absolute: they resolve against the page's folder, not <base>")
+            self.assertNotIn('href="../js/', page)
             self.assertIn('href="songs/twelve-bar-blues.html#app"', page)
             (root.parent / "site.json").write_text(json.dumps({"name": "Tabs", "url": "https://tabs.example.com/", "cleanUrls": True}))
             build_index(root)
             page = (top / "songs" / "twelve-bar-blues.html").read_text()
             self.assertIn('<link rel="canonical" href="https://tabs.example.com/songs/twelve-bar-blues">', page)
-            self.assertIn('hreflang="en" href="https://tabs.example.com/songs/twelve-bar-blues?lang=en"', page)
             self.assertIn('"url": "https://tabs.example.com/songs/twelve-bar-blues"', page)
             self.assertIn('href="songs/twelve-bar-blues#app"', page)
             sitemap = (top / "sitemap.xml").read_text()
@@ -312,7 +353,56 @@ class IndexAndExamplesTest(unittest.TestCase):
             build_index(root)
             self.assertFalse((top / "songs" / "twelve-bar-blues.html").exists(), "a dropped song loses its page")
             song = json.loads((ROOT / "examples" / "twelve-bar-blues" / "song.json").read_text())
-            self.assertIn("&amp;", song_page_html((ROOT / "song.html").read_text(), dict(song, title="Rock & Roll"), {"name": "T"}))
+            template = (ROOT / "song.html").read_text()
+            self.assertIn("&amp;", song_page_html(template, dict(song, title="Rock & Roll"), {"name": "T"}))
+            page = song_page_html(template, dict(song, artist="Christian Petzold (attributed to J. S. Bach)", video={"id": "x" * 11, "barTimes": [0] * 12}), {"name": "T", "url": "https://example.com/tabs/"})
+            self.assertIn("<title>Twelve-Bar Blues in E · Christian Petzold · T</title>", page, "the attribution stays out of the title")
+            self.assertIn('<meta name="twitter:title" content="Twelve-Bar Blues in E · Christian Petzold · T">', page)
+            self.assertIn('content="Chords, tab, video sync and finger positions for Twelve-Bar Blues in E by Christian Petzold (attributed to J. S. Bach)."', page, "the description keeps the full artist and names the video sync")
+            self.assertIn('<div class="artist">Christian Petzold (attributed to J. S. Bach)</div>', page)
+            self.assertIn('<link rel="modulepreload" href="/tabs/js/tab-audio.js">', page, "a sub-path deployment preloads under its path")
+
+    def test_not_found_page_gets_a_base_for_the_site_url(self):
+        from songlib import build_index, not_found_html
+
+        template = (ROOT / "404.html").read_text()
+        style = re.search(r"<style>[\s\S]*?</style>", template).group(0)
+        plain = not_found_html(template, "")
+        self.assertNotIn("<base ", plain)
+        rooted = not_found_html(template, "https://tabs.example.com/")
+        self.assertIn('<meta charset="utf-8">\n  <base href="/">\n', rooted)
+        self.assertEqual(rooted.count("<base "), 1)
+        self.assertIn(style, rooted, "the inline style block stays byte for byte: its hash is pinned in _headers")
+        self.assertEqual(not_found_html(rooted, "https://tabs.example.com/"), rooted, "idempotent")
+        self.assertIn('<base href="/tabs/">', not_found_html(rooted, "https://example.com/tabs"), "a sub-path deployment gets its path")
+        self.assertEqual(not_found_html(rooted, "https://example.com/tabs").count("<base "), 1)
+        self.assertEqual(not_found_html(rooted, ""), plain, "no url, no base line")
+        with tempfile.TemporaryDirectory() as tmp:
+            top = Path(tmp)
+            root = top / "data" / "songs"
+            (root / "my-song" / "tracks").mkdir(parents=True)
+            (root / "my-song" / "song.json").write_text(json.dumps({"id": "my-song", "title": "T", "artist": "X", "bars": 1, "tracks": [], "video": None}))
+            shutil.copy(ROOT / "404.html", top / "404.html")
+            (root.parent / "site.json").write_text(json.dumps({"name": "F", "url": "https://example.com/tabs/"}))
+            build_index(root)
+            self.assertIn('<base href="/tabs/">', (top / "404.html").read_text())
+            (root.parent / "site.json").write_text(json.dumps({"name": "F", "url": ""}))
+            build_index(root)
+            self.assertNotIn("<base ", (top / "404.html").read_text())
+
+    def test_write_song_drops_track_files_of_parts_the_song_no_longer_has(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "data" / "songs"
+            out = root / "twelve-bar-blues"
+            shutil.copytree(ROOT / "examples" / "twelve-bar-blues", out)
+            song = json.loads((out / "song.json").read_text())
+            tracks = [json.loads((out / meta["file"]).read_text()) for meta in song["tracks"]]
+            self.assertEqual(sorted(p.name for p in (out / "tracks").iterdir()), ["bass.json", "guitar.json"])
+            guitar = [t for t in tracks if t["id"] == "guitar"]
+            song["tracks"] = [meta for meta in song["tracks"] if meta["id"] == "guitar"]
+            write_song(out, song, guitar, {})
+            self.assertEqual([p.name for p in (out / "tracks").iterdir()], ["guitar.json"], "the bass part's file goes with the part")
+            self.assertEqual(validator.validate_song(out), [])
 
     def test_song_pages_in_the_repo_match_the_template(self):
         from songlib import song_page_html

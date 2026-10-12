@@ -7,7 +7,13 @@ import { parseKey } from './theory.js';
 export const SORTS = ['artist', 'title', 'newest', 'key', 'tempo', 'length'];
 export const DEFAULT_SORT = 'artist';
 
-const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const collators = new Map(); // locale -> collator; `undefined` is the browser's own locale
+
+/** The collator for a locale (the interface language, so Chinese titles sort by pinyin on the Chinese interface whatever the browser's locale). */
+function collatorFor(locale) {
+  if (!collators.has(locale)) collators.set(locale, new Intl.Collator(locale, { numeric: true, sensitivity: 'base' }));
+  return collators.get(locale);
+}
 
 /** "m:ss" or "h:mm:ss" as seconds; null when absent or malformed. */
 export function parseDuration(text) {
@@ -25,9 +31,9 @@ export function sortName(text) {
 }
 
 /** How a row sorts by artist: the curated `artistSort` ("Bach, Johann Sebastian") when given, else the artist as written. */
-export const artistKey = (song) => sortName(song.artistSort || song.artist);
+const artistKey = (song) => sortName(song.artistSort || song.artist);
 
-const byTitle = (a, b) => collator.compare(sortName(a.title), sortName(b.title)) || collator.compare(a.id || '', b.id || '');
+const byTitle = (a, b, collator) => collator.compare(sortName(a.title), sortName(b.title)) || collator.compare(a.id || '', b.id || '');
 
 /** Ascending on a number, rows without one last. */
 function numeric(get, a, b) {
@@ -57,21 +63,25 @@ function keyRank(song) {
   return parsed ? parsed.root * 2 + (parsed.scale === 'minor' ? 1 : 0) : null;
 }
 
+/** ISO dates compare as text; a missing date sorts last. */
+const byNewest = (a, b) => (b.added || '') > (a.added || '') ? 1 : (b.added || '') < (a.added || '') ? -1 : 0;
+
 const COMPARE = {
-  artist: (a, b) => collator.compare(artistKey(a.song), artistKey(b.song)) || byTitle(a.song, b.song),
-  title: (a, b) => byTitle(a.song, b.song),
-  newest: (a, b) => (b.song.added || '').localeCompare(a.song.added || '') || b.index - a.index,
-  key: (a, b) => numeric(keyRank, a.song, b.song) || byTitle(a.song, b.song),
-  tempo: (a, b) => numeric((s) => (Number.isFinite(s.bpm) ? s.bpm : null), a.song, b.song) || byTitle(a.song, b.song),
-  length: (a, b) => numeric((s) => parseDuration(s.duration), a.song, b.song) || byTitle(a.song, b.song),
+  artist: (a, b, c) => c.compare(artistKey(a.song), artistKey(b.song)) || byTitle(a.song, b.song, c),
+  title: (a, b, c) => byTitle(a.song, b.song, c),
+  newest: (a, b) => byNewest(a.song, b.song) || b.index - a.index,
+  key: (a, b, c) => numeric(keyRank, a.song, b.song) || byTitle(a.song, b.song, c),
+  tempo: (a, b, c) => numeric((s) => (Number.isFinite(s.bpm) ? s.bpm : null), a.song, b.song) || byTitle(a.song, b.song, c),
+  length: (a, b, c) => numeric((s) => parseDuration(s.duration), a.song, b.song) || byTitle(a.song, b.song, c),
 };
 
-/** The rows in `mode` order (an unknown mode falls back to the default); the input is left alone. */
-export function sortSongs(songs, mode = DEFAULT_SORT) {
+/** The rows in `mode` order (an unknown mode falls back to the default) for `locale` (the interface language); the input is left alone. */
+export function sortSongs(songs, mode = DEFAULT_SORT, locale = undefined) {
   const compare = COMPARE[SORTS.includes(mode) ? mode : DEFAULT_SORT];
+  const collator = collatorFor(locale);
   return songs
     .map((song, index) => ({ song, index }))
-    .sort(compare)
+    .sort((a, b) => compare(a, b, collator))
     .map((row) => row.song);
 }
 

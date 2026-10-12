@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dictionaries, t, setLanguage, sectionName, roleName, tuningName, keyName } from '../js/i18n.js';
+import { dictionaries, t, setLanguage, sectionName, roleName, tuningName, keyName, errorText, themeLabel } from '../js/i18n.js';
 
 const placeholders = (text) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
@@ -20,6 +20,22 @@ test('t interpolates parameters and falls back to English or the key', () => {
   setLanguage('en');
   assert.equal(t('home.tracks', { n: 3 }), '3 tracks');
   assert.equal(t('section.title', { name: 'Verse 1', from: 5, to: 12 }), 'Verse 1: bars 5–12');
+});
+
+test('errors are described by their code in the current language, else by their message', () => {
+  const coded = (code, extra = {}) => Object.assign(new Error('raw'), { code, ...extra });
+  setLanguage('en');
+  assert.equal(errorText(coded('http', { status: 404, url: 'data/x.json' })), 'the server answered 404 for data/x.json');
+  assert.equal(errorText(coded('network', { url: 'data/x.json' })), 'the file could not be fetched (data/x.json)');
+  assert.equal(errorText(coded('yt-player', { data: 150 })), 'YouTube player error 150');
+  assert.equal(errorText(coded('audio-unsupported')), 'this browser has no Web Audio, so nothing can be played');
+  assert.equal(errorText(new Error('as thrown')), 'as thrown');
+  assert.equal(errorText(null), '');
+  assert.equal(themeLabel('light'), 'Switch to the light theme');
+  setLanguage('zh');
+  assert.equal(errorText(coded('yt-timeout')), 'YouTube 播放器加载超时');
+  assert.equal(themeLabel('dark'), '切换到深色主题');
+  setLanguage('en');
 });
 
 test('song data words are translated in Chinese and untouched in English', () => {

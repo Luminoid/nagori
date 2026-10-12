@@ -6,15 +6,15 @@
 // The pure parts (bar times, note events, buffers, an offline mix) run in Node
 // for tests and scripts; TabPlayer needs an AudioContext (injectable).
 
-import { durationValue } from './util.js';
+import { durationValue, createAudioContext, clamp } from './util.js';
 import { midiToFreq } from './theory.js';
-import { beatFractions } from './tab-renderer.js';
-import { BarClock } from './video-sync.js';
+import { beatFractions, BarClock } from './bar-clock.js';
 import { noise, filterChain, applyBiquad, convolve, roomImpulse, bodyImpulse, disperse } from './dsp.js';
 
 const LOOKAHEAD = 0.4; // seconds of audio scheduled ahead of the clock
 const HIDDEN_LOOKAHEAD = 1.5; // while the tab is hidden and its timers run once a second at best
 const SCHEDULE_MS = 60;
+const SUSPEND_AFTER_MS = 400; // a paused player suspends its context once the stopped voices have faded
 const BUFFER_CAP = 128; // AudioBuffers a player keeps (a song's own set always fits): a long session must not keep growing
 const RATE_KEY = 'nagori:rate'; // the sample rate of the last AudioContext seen, so plucks can be synthesized before the first play at the right rate
 const START_DELAY = 0.06;
@@ -191,7 +191,7 @@ export function tabBarTimes(measures, { tempo = [], bpm = 120, timeSignature = [
     barWholes.push(whole);
     let from = 0;
     while (tempo && next < tempo.length && tempo[next].bar === i) {
-      const pos = Math.min(1, Math.max(from, tempo[next].pos || 0));
+      const pos = clamp(tempo[next].pos || 0, from, 1);
       t += (pos - from) * whole * 4 * (60 / current);
       from = pos;
       current = quarterBpm(tempo[next++]);
@@ -334,15 +334,15 @@ function lowerBound(list, t) {
 export function timbre(kind, freq, sound = DEFAULT_SOUND, layer = 'full') {
   const soft = layer === 'soft';
   if (kind === 'bass') {
-    const t60 = Math.min(6, Math.max(2, 5 * Math.pow(55 / freq, 0.3)));
+    const t60 = clamp(5 * Math.pow(55 / freq, 0.3), 2, 6);
     return { brightness: soft ? 0.22 : 0.3, t60, seconds: 4, pick: 0.11, damping: 0.5, lowpass: 0.45, detune: 0, grit: 0.5, glide: soft ? 3 : 6, pickNoise: soft ? 0.02 : 0.05 };
   }
   const preset = SOUNDS[soundName(sound)];
-  const t60 = Math.min(5, Math.max(1.2, 4 * Math.pow(165 / freq, 0.4))) * preset.sustain;
+  const t60 = clamp(4 * Math.pow(165 / freq, 0.4), 1.2, 5) * preset.sustain;
   return {
     brightness: soft ? preset.brightness * 0.7 : preset.brightness,
     t60,
-    seconds: Math.min(4, Math.max(0.6, t60 * 0.75)),
+    seconds: clamp(t60 * 0.75, 0.6, 4),
     pick: preset.pick,
     damping: preset.damping,
     lowpass: preset.lowpass,
@@ -393,7 +393,7 @@ export function driveSamples(samples, amount, sampleRate) {
  */
 function pluckExcitation(freq, sampleRate, { brightness, pick, grit, seed }) {
   const len = Math.max(2, Math.round(sampleRate / freq));
-  const comb = Math.min(len - 1, Math.max(1, Math.round(pick * len)));
+  const comb = clamp(Math.round(pick * len), 1, len - 1);
   const pulse = new Float32Array(len);
   const tilt = Math.exp((-2 * Math.PI * PLATE_TILT) / sampleRate);
   let lp = 0;
@@ -549,7 +549,8 @@ export function clickBuffer(sampleRate, freq = 1000, seconds = 0.06) {
  * (last, so the keys of one sound are easy to drop); bass keys carry no sound.
  */
 /** The sample rate the next AudioContext will most likely have: the last one seen here, else 48 kHz. */
-export function guessRate() {
+function guessRate() {
+  if (typeof window === 'undefined') return 48000; // Node (tests, scripts) has no browser storage worth asking
   try {
     const stored = Number(localStorage.getItem(RATE_KEY));
     if (stored > 0) return stored;
@@ -738,11 +739,6 @@ export function buildChain(ctx, { kind = 'guitar', sound = DEFAULT_SOUND, dry, w
 
 // --- Player -------------------------------------------------------------------
 
-function defaultContext() {
-  const Context = window.AudioContext || window.webkitAudioContext;
-  return new Context({ latencyHint: 'interactive' });
-}
-
 /**
  * Plays the tab. Same surface as VideoSync: 'ready', 'tick' { time, bar, frac,
  * playing } every animation frame and 'state' { playing, ended }; play, pause,
@@ -753,7 +749,7 @@ function defaultContext() {
  * first play(), which must come from a user gesture.
  */
 export class TabPlayer extends EventTarget {
-  constructor({ tracks, clock, timeSignature = [4, 4], createContext = defaultContext, sound = SOUND_AUTO }) {
+  constructor({ tracks, clock, timeSignature = [4, 4], createContext = createAudioContext, sound = SOUND_AUTO }) {
     super();
     this.tracks = tracks;
     this.clock = clock;
@@ -955,6 +951,7 @@ export class TabPlayer extends EventTarget {
 
   play() {
     if (this.playing) return;
+    clearTimeout(this.suspendTimer);
     const ctx = this.ensureContext();
     if (ctx.state === 'suspended' && ctx.resume) {
       const resumed = ctx.resume();
@@ -1114,8 +1111,20 @@ export class TabPlayer extends EventTarget {
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.onVisibility);
     this.endAt = null;
     this.stopVoices();
+    this.restLater();
     this.dispatchEvent(new CustomEvent('state', { detail: { playing: false } }));
     this.report();
+  }
+
+  /** Suspend the context once the stopped voices have faded, so a paused page keeps no audio thread running; play() resumes it. */
+  restLater() {
+    clearTimeout(this.suspendTimer);
+    this.suspendTimer = setTimeout(() => {
+      if (!this.playing && this.ctx && this.ctx.state === 'running' && this.ctx.suspend) {
+        const rest = this.ctx.suspend();
+        if (rest && rest.catch) rest.catch(() => {});
+      }
+    }, SUSPEND_AFTER_MS);
   }
 
   finish() {
@@ -1131,7 +1140,7 @@ export class TabPlayer extends EventTarget {
   }
 
   seek(t) {
-    const clamped = Math.max(0, Math.min(this.clock.end, t));
+    const clamped = clamp(t, 0, this.clock.end);
     if (this.playing) this.start(clamped);
     else {
       this.position = clamped;
@@ -1191,6 +1200,7 @@ export class TabPlayer extends EventTarget {
     cancelAnimationFrame(this.raf);
     clearInterval(this.timer);
     clearTimeout(this.warmTimer);
+    clearTimeout(this.suspendTimer);
     if (this.prewarmStop) this.prewarmStop();
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.onVisibility);
     this.playing = false;

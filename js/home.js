@@ -1,6 +1,6 @@
 import { h, clear, loadJSON, storage, setupThemeToggle, foldText } from './util.js';
-import { t, applyLang, setupLanguageToggle, keyName, tuningName, parens } from './i18n.js';
-import { loadSite, applySite, pageHref } from './site.js';
+import { t, lang, applyLang, setupLanguageToggle, keyName, tuningName, parens, errorText, themeLabel } from './i18n.js';
+import { loadSite, applySite, pageHref, pageTitle, siteOrigin } from './site.js';
 import { registerOffline } from './offline.js';
 import { SORTS, DEFAULT_SORT, sortSongs, groupSongs, keyLabel } from './song-sort.js';
 import { openStore, memoryStore, pickFolderEntries, entriesFromDataTransfer, readSongFolders, planImport } from './local-songs.js';
@@ -52,7 +52,8 @@ async function main() {
   await loadSite();
   applyLang();
   applySite();
-  setupThemeToggle();
+  document.title = pageTitle(t('home.tagline'));
+  setupThemeToggle(themeLabel);
   setupLanguageToggle();
   registerOffline();
   const grid = document.getElementById('song-grid');
@@ -63,12 +64,14 @@ async function main() {
   let collection = [];
   let local = []; // the visitor's own songs, from this browser's store
   try {
-    // A private collection beside the public one, when this copy has one (a local checkout or a private deployment); fetched alongside, so a missing one costs no time.
-    const [pub, priv] = await Promise.allSettled([loadJSON('data/songs.json'), loadJSON('private/songs.json')]);
+    // A private collection beside the public one, when this copy has one (a local checkout, or a private deployment behind a login): fetched
+    // alongside the index. The published site knows its own address (site.json url) and does not ask, so it costs nothing there.
+    const publicHost = siteOrigin() !== '' && location.origin === siteOrigin();
+    const [pub, priv] = await Promise.allSettled([loadJSON('data/songs.json'), publicHost ? Promise.reject(new Error('the published site has no private collection')) : loadJSON('private/songs.json')]);
     if (pub.status === 'rejected') throw pub.reason;
     collection = priv.status === 'fulfilled' ? [...pub.value, ...priv.value.map((song) => ({ ...song, private: true }))] : pub.value;
   } catch (err) {
-    clear(grid).append(h('p', { class: 'status error' }, t('home.loadError', { message: err.message })));
+    clear(grid).append(h('p', { class: 'status error' }, t('home.loadError', { message: errorText(err) })));
     return;
   }
   const songs = () => [...collection, ...local];
@@ -84,7 +87,7 @@ async function main() {
     const shown = matchSongs(all, query);
     if (!shown.length) grid.append(h('p', { class: 'empty-note' }, t('home.noMatch')));
     const labelFor = (song, by) => (by === 'key' ? (song.key ? keyName(keyLabel(song.key)) : t('home.noKey')) : song.artist);
-    for (const group of groupSongs(sortSongs(shown, mode), mode, labelFor)) {
+    for (const group of groupSongs(sortSongs(shown, mode, lang === 'zh' ? 'zh' : 'en'), mode, labelFor)) {
       if (group.label) grid.append(h('h3', { class: 'song-group' }, group.label, h('span', { class: 'song-group-count' }, String(group.songs.length))));
       for (const song of group.songs) grid.append(songCard(song, group.label ? 'h4' : 'h3', removeLocal));
     }
@@ -115,7 +118,7 @@ async function main() {
   // --- The visitor's own songs: folders read in the browser, kept in IndexedDB, never uploaded ---
   const panel = document.getElementById('local-songs');
   const status = document.getElementById('local-status');
-  const store = (await openStore()) || memoryStore();
+  let store = memoryStore(); // until IndexedDB has opened, below
   const say = (lines, error = false) => {
     clear(status).append(...lines.flatMap((line, i) => (i ? [h('br'), line] : [line])));
     status.classList.toggle('error', error);
@@ -187,9 +190,15 @@ async function main() {
       }
     });
   }
-  await refreshLocal();
+  // The collection first; the visitor's own songs join it once the store has answered, so nobody waits on IndexedDB for the first paint.
   showControls();
   render();
+  store = (await openStore()) || store;
+  await refreshLocal();
+  if (local.length) {
+    showControls();
+    render(filter.value);
+  }
 }
 
 if (typeof document !== 'undefined' && document.getElementById('song-grid')) main();
