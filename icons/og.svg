@@ -2,9 +2,20 @@
   <rect x="0" y="-285" width="1200" height="1200" fill="#0e1013"/>
   <rect x="0" y="0" width="1200" height="630" fill="#0e1013"/>
   <g transform="translate(96 160) scale(4.5)">
-    <rect width="64" height="64" rx="14" fill="#171a20"/>
-    <g stroke="#3a404c" stroke-width="3" stroke-linecap="round"><path d="M14 20h36M14 32h36M14 44h36"/></g>
-    <circle cx="26" cy="20" r="5" fill="#f2b544"/><circle cx="40" cy="32" r="5" fill="#f2b544"/><circle cx="22" cy="44" r="5" fill="#f2b544"/>
+    <defs>
+      <linearGradient id="amber" x2="0" y2="1">
+        <stop stop-color="#ffdb4c"/>
+        <stop offset="1" stop-color="#ff9c15"/>
+      </linearGradient>
+    </defs>
+    <rect width="64" height="64" rx="14" fill="url(#amber)"/>
+    <g transform="rotate(-12 32 32)">
+      <path d="M32 10C16 10 9 17 9 26S24 56 32 56 55 35 55 26 48 10 32 10" fill="#1c1d27"/>
+      <path d="M19 21H45M19 30H45M24 39H40" stroke="#ffca38" stroke-width="3" stroke-linecap="round"/>
+      <circle cx="27" cy="21" r="3.8" fill="#ffca38"/>
+      <circle cx="37" cy="30" r="3.8" fill="#ffca38"/>
+      <circle cx="29" cy="39" r="3.8" fill="#ffca38"/>
+    </g>
   </g>
   <text x="440" y="285" fill="#e8eaf0" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="112" font-weight="700" letter-spacing="-2">Nagori</text>
   <text x="444" y="360" fill="#8d95a5" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="40">Guitar chords, tabs and tools</text>
