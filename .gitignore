@@ -1,5 +1,25 @@
-.DS_Store
+# Node and Cloudflare
 node_modules/
+.wrangler/
+
+# Python
 __pycache__/
 *.pyc
+
+# Environment and local files
+.env
+.env.*
+!.env.example
+.local/
+.claude/
+
+# OS, editors and logs
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+*.log
+
+# Private song collection (directory or symlink)
 private

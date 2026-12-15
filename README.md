@@ -77,9 +77,9 @@ tools.html               metronome, fretboard note map, tuner
 manifest.webmanifest     name and icons for "add to home screen"
 robots.txt, sitemap.xml  for crawlers (make index writes both once data/site.json has a url)
 _headers                 security headers for Cloudflare Pages and Netlify
-_redirects               serves /favicon.ico from the icons folder on those hosts
+_redirects               serves /favicon.ico and older icon URLs from the icons folder on those hosts
 sw.js                    service worker: the app shell cache first on a live host (refreshed after navigations), every visited song network first
-icons/                   favicon (SVG and PNG), home-screen icons, the Open Graph card and its SVG source
+icons/                   favicon.svg, PNG favicons, home-screen icons, og.svg and og.png (1200 × 630)
 .github/social-preview.png  the card GitHub shows when the repository is shared (1280 × 640)
 css/styles.css           design tokens (dark and light), layout, tab and diagram styles
 js/song-page.js          page controller: views, video sync, cursor, positions
@@ -217,7 +217,7 @@ Static hosting, nothing to build: upload the folder, or point GitHub Pages, Clou
 - Cloudflare Web Analytics, when enabled on the Pages project, injects a beacon script; the content security policy allows it and nothing else from outside the site and YouTube.
 - The tuner's microphone needs HTTPS, which the hosts above provide.
 - Those hosts serve `404.html` for unknown paths, nested ones included (`/songs/<a removed song>`), where its relative links and assets would resolve under that folder. Once `url` is set in `data/site.json`, `make index` writes `<base href="/">` (or the url's path) into `404.html` so the page's links, styles and scripts work from any depth; an inline stylesheet keeps the page readable even without that. `_redirects` serves `/favicon.ico` from the icons folder for crawlers that ask for it by name, and `_headers` keeps the repository's tooling and docs, which deploy with the site, out of search results.
-- `sw.js` is the service worker (browsers fetch it past their cache, so the `no-cache` rule in `_headers` is a courtesy). It keeps every page under its path without the `.html`, so a page reached either way is answered offline on any host, and on localhost it fetches everything from the network first so an edit shows on the next reload. After adding a file to the shell list in `js/offline.js`, bump `CACHE` there so old copies are dropped (the test suite checks that every module the pages import is on the list).
+- `sw.js` is the service worker (browsers fetch it past their cache, so the `no-cache` rule in `_headers` is a courtesy). It keeps every page under its path without the `.html`, so a page reached either way is answered offline on any host, and on localhost it fetches everything from the network first so an edit shows on the next reload. Editing the shell list in `js/offline.js` triggers a fresh install. Keep `CACHE` unchanged for compatible updates such as icon renames so previously opened songs remain available offline.
 - The content security policy allows no inline styles except the small block in `404.html`, which it names by hash; after editing that block, run `make test` and copy the hash the failing test prints into `_headers`.
 
 ## Credits and licensing

@@ -6,6 +6,22 @@ import { readFile, readdir } from 'node:fs/promises';
 
 const root = new URL('../', import.meta.url);
 
+test('icon aliases and sharing images resolve to PNGs of the expected sizes', async () => {
+  const aliases = await readFile(new URL('_redirects', root), 'utf8');
+  for (const [name, size] of [['favicon-16', 16], ['favicon-32', 32], ['apple-touch-icon', 180]]) {
+    assert.ok(aliases.includes(`/icons/icon-${size}.png /icons/${name}.png 200`));
+    await checkSize(`icons/${name}.png`, size, size);
+  }
+  assert.ok(aliases.includes('/favicon.ico /icons/favicon-32.png 200'));
+  await checkSize('icons/og.png', 1200, 630);
+  await checkSize('.github/social-preview.png', 1280, 640);
+
+  async function checkSize(path, width, height) {
+    const png = await readFile(new URL(path, root));
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [width, height], path);
+  }
+});
+
 test('the CSP style hash matches the 404 page and no other inline style exists', async () => {
   const headers = await readFile(new URL('_headers', root), 'utf8');
   const notFound = await readFile(new URL('404.html', root), 'utf8');

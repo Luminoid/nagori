@@ -1,2 +1,7 @@
 # Cloudflare Pages and Netlify. The pages link their icons, but some crawlers ask for /favicon.ico by name.
-/favicon.ico /icons/icon-32.png 200
+/favicon.ico /icons/favicon-32.png 200
+
+# Keep old icon URLs working for cached pages.
+/icons/icon-16.png /icons/favicon-16.png 200
+/icons/icon-32.png /icons/favicon-32.png 200
+/icons/icon-180.png /icons/apple-touch-icon.png 200
